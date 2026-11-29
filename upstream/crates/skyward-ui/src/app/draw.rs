@@ -55,10 +55,11 @@ impl App {
             let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
             let mut frame = pages::render(screen, &cx);
             // A page drawn in part across holds its rows whole, the columns
-            // of them drawn on as they are needed.
+            // of them drawn on as they are needed, the part not drawn yet in
+            // the page's own colour rather than what the memory held.
             self.cols = frame.canvas.cols().end;
             if self.cols < self.w {
-                let mut whole = Canvas::unfilled(self.w, frame.canvas.h, frame.canvas.held());
+                let mut whole = Canvas::unfilled(self.w, frame.canvas.h, frame.canvas.held(), frame.bg);
                 whole.replace(&frame.canvas);
                 frame.canvas = whole;
             }
@@ -216,8 +217,8 @@ impl App {
         let opening = self.turn.as_ref().is_some_and(|t| !t.back);
         self.render(f, info, if opening { 0 } else { self.w });
         let screen = self.screen();
-        let scroll = self.top().1;
-        let offset = (scroll + self.overscroll(now)).round();
+        let mut scroll = self.top().1;
+        let mut offset = (scroll + self.overscroll(now)).round();
         let caret_on = match self.frame.as_ref().is_some_and(|fr| fr.caret.is_some()) {
             true => self.caret_up(screen, now),
             false => {
@@ -260,7 +261,20 @@ impl App {
             self.button_chip = Some((t.dark, art, x, y));
         }
         let slide = self.slid(now);
-        if self.frame.as_ref().is_some_and(|fr| fr.hero.is_none()) {
+        // A page with a field under it is drawn whole or not at all, so one
+        // short of that is drawn again rather than a band of it.
+        if self.frame.as_ref().is_some_and(|fr| fr.hero.is_some() && !fr.canvas.whole()) {
+            self.frame = None;
+            self.render(f, info, self.w);
+            // Drawing the page again may have brought it short of where it
+            // stood, so where it shows is read again.
+            scroll = self.top().1;
+            offset = (scroll + self.overscroll(now)).round();
+        }
+        // Every page is whole before any of it is shown: what of it is on
+        // screen that has not been drawn yet is drawn now, the field page
+        // with it.
+        if self.frame.as_ref().is_some_and(|fr| !fr.canvas.whole()) {
             // What of the page is on screen, drawn if it has not been yet.
             // While it slides in, that is its columns come in, and a
             // quarter of the screen more each frame, so it is drawn across
@@ -305,9 +319,12 @@ impl App {
                 // A page opened shows nothing of itself until its edge comes
                 // in from the right: the page left alone shows.
                 let back = self.turn.as_ref().expect("sliding").back;
+                // A page not drawn whole slides in its own colour where it
+                // holds nothing: the colour of the page being composed.
+                let bg = self.frame.as_ref().map_or(t.pal.bg, |fr| fr.bg);
                 if !back && at >= self.w as i32 {
                     let left = &self.turn.as_ref().expect("sliding").left;
-                    out.slide(left, left, at, shift, dim, self.corners);
+                    out.slide(left, left, at, shift, dim, self.corners, bg);
                 } else {
                     let still = self.frame.as_ref().is_some_and(|fr| fr.hero.is_none());
                     let page = match self.layer.take() {
@@ -320,7 +337,7 @@ impl App {
                     };
                     let turn = self.turn.as_ref().expect("sliding");
                     let (front, behind) = if back { (&turn.left, &page) } else { (&page, &turn.left) };
-                    out.slide(front, behind, at, shift, dim, self.corners);
+                    out.slide(front, behind, at, shift, dim, self.corners, bg);
                     self.layer = Some((view, page));
                 }
             }
@@ -404,7 +421,7 @@ impl App {
             let last = (frame.canvas.h as f32 - offset).clamp(first as f32, list_top) as usize;
             if first < last {
                 let from = offset as i32 + first as i32;
-                out.put_rows(&frame.canvas, from, from + (last - first) as i32, first as i32);
+                out.put_rows(&frame.canvas, from, from + (last - first) as i32, first as i32, frame.bg);
             }
             out.fill_rect(0.0, 0.0, out.w as f32, first as f32, frame.bg);
             out.fill_rect(0.0, last as f32, out.w as f32, list_top - last as f32, frame.bg);
@@ -430,7 +447,7 @@ impl App {
                             self.drawn.len() - 1
                         }
                     };
-                    out.put(&self.drawn[k].1, (rows.edges[i] - offset) as i32);
+                    out.put(&self.drawn[k].1, (rows.edges[i] - offset) as i32, frame.bg);
                 }
             } else {
                 // Off a long list, its rows' canvases are not kept.
@@ -474,11 +491,11 @@ impl App {
             }
         }
         if let Some((p, top)) = strip {
-            out.put(&p.canvas, top.round() as i32);
+            out.put(&p.canvas, top.round() as i32, frame.bg);
             shine(out, Group::Strip);
         }
         if let Some(d) = &frame.dock {
-            out.put(&d.canvas, (out.h - d.canvas.h) as i32);
+            out.put(&d.canvas, (out.h - d.canvas.h) as i32, frame.bg);
             shine(out, Group::Dock);
         }
         if frame.back {
@@ -571,7 +588,7 @@ impl App {
             let (body, top) = morph.body.get_or_insert_with(|| {
                 let top = (field.y + field.h).ceil() as i32;
                 let mut body = Canvas::new(frame.canvas.w, (keys_top - top).max(0) as u32);
-                body.put_rows(&frame.canvas, top, keys_top, 0);
+                body.put_rows(&frame.canvas, top, keys_top, 0, frame.bg);
                 (body, top)
             });
             let (delay, span) = MORPH_BODY_MS;
@@ -579,13 +596,13 @@ impl App {
         } else {
             // The home page under its bar comes down with it.
             let below = m.content_top + m.search_h;
-            out.put_rows(&frame.canvas, below.floor() as i32, frame.canvas.h as i32, (below - morph.scroll + rise).floor() as i32);
+            out.put_rows(&frame.canvas, below.floor() as i32, frame.canvas.h as i32, (below - morph.scroll + rise).floor() as i32, frame.bg);
         }
         let title = morph.title.get_or_insert_with(|| Blurs::new(widgets::big_title(&t, f, pages::HOME_TITLE)));
         let level = (1.0 - q / MORPH_TITLE_GONE).clamp(0.0, 1.0);
         draw_faded(out, title, 0.0, rise - morph.scroll, t.pal.text, level, (1.0 - level) * m.dp(TITLE_BLUR_DP));
         if let Some((keys, top)) = &morph.keyboard {
-            out.put(keys, (*top as f32 + (1.0 - q) * keys.h as f32).round() as i32);
+            out.put(keys, (*top as f32 + (1.0 - q) * keys.h as f32).round() as i32, frame.bg);
         }
         widgets::search_capsule(out, &t, f, bar, self.state.lang.pick(pages::SEARCH_HINT));
         // The cursor shows from the start, going up with the field.
@@ -731,7 +748,7 @@ mod tests {
                 // The page drawn across a part at a time, as one sliding
                 // in, into a canvas holding all of it: cuts through cards
                 // and text, and a part one column wide.
-                let mut across = Canvas::unfilled(W, whole.h, 0..whole.h);
+                let mut across = Canvas::unfilled(W, whole.h, 0..whole.h, Rgba { r: 0, g: 0, b: 0, a: 0 });
                 for cols in [0, 1, 333, 720, W - 1, W].windows(2) {
                     let part = pages::render(screen, &cx(Some(Band { rows: (0, whole.h), cols: (cols[0], cols[1]) }))).canvas;
                     assert_eq!(part.cols(), cols[0]..cols[1], "{screen:?}: a part across holds its columns");

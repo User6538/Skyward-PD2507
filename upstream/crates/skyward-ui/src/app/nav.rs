@@ -34,12 +34,12 @@ impl App {
         // The `<` comes up with the finger, before its page goes.
         let view = View { pressing: None, ..view };
         let t = self.theme();
+        // The page left is its own colour under what it drew, so that what
+        // it holds nothing of shows that colour as it slides away rather
+        // than what the memory held before it.
+        let bg = self.frame.as_ref().map_or(t.pal.bg, |fr| fr.bg);
+        left.fill_rect(0.0, 0.0, self.w as f32, self.h as f32, bg);
         self.paint_page(&mut left, &t, None, &view);
-        // A page left within the first frames of sliding in, before it was
-        // drawn across, shows its colour where it was not drawn yet.
-        if let Some(fr) = self.frame.as_ref().filter(|_| self.cols < self.w) {
-            left.fill_rect(self.cols as f32, 0.0, (self.w - self.cols) as f32, self.h as f32, fr.bg);
-        }
         self.turn = Some(Turn { back, left, spring: None });
         self.dirty = true;
     }
