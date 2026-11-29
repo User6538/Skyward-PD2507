@@ -73,7 +73,10 @@ impl Tone {
             value: p.value,
             chevron: p.chevron,
             caption: p.spec_label,
-            faint: p.chevron,
+            // The arcs a WLAN fan's signal does not light: darker than the
+            // chevron's grey, which at the panel's density left a stroke
+            // barely a third covered at its edges and read as broken.
+            faint: p.value,
             round: p.round,
             round_mark: p.round_mark,
             updown: p.updown,

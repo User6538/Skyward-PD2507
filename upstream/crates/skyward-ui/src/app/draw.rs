@@ -167,16 +167,20 @@ impl App {
     /// as the panel goes off or comes up.
     pub fn compose(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
         // What the page is drawn at, so that a log read later says whether a
-        // frame was drawn blank because the page had drifted.
-        eprintln!(
-            "compose {:?} scroll {:.1} pull {:.1} content {:.1} screen {:.1} drag {}",
-            self.screen(),
-            self.top().1,
-            self.pull,
-            self.height,
-            self.h as f32,
-            matches!(self.drag, Drag::Scroll { .. })
-        );
+        // frame was drawn blank because the page had drifted; only a build
+        // made to be read says it, since a line a frame goes out the
+        // console's port and costs more than the frame itself.
+        if cfg!(debug_assertions) {
+            eprintln!(
+                "compose {:?} scroll {:.1} pull {:.1} content {:.1} screen {:.1} drag {}",
+                self.screen(),
+                self.top().1,
+                self.pull,
+                self.height,
+                self.h as f32,
+                matches!(self.drag, Drag::Scroll { .. })
+            );
+        }
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
         if charge < 1.0 {
             self.compose_page(out, f, info, clock, now);
@@ -272,8 +276,11 @@ impl App {
         }
         // Every page is whole before any of it is shown: what of it is on
         // screen that has not been drawn yet is drawn now, the field page
-        // with it.
-        if self.frame.as_ref().is_some_and(|fr| !fr.canvas.whole()) {
+        // with it. A page drawn in part across holds all its rows before it
+        // holds all its columns, and `whole` answers for the rows: the
+        // columns still to come are drawn too, or they stay the page's
+        // colour and cut a strip through whatever stands over them.
+        if self.frame.as_ref().is_some_and(|fr| !fr.canvas.whole()) || self.cols < self.w {
             // What of the page is on screen, drawn if it has not been yet.
             // While it slides in, that is its columns come in, and a
             // quarter of the screen more each frame, so it is drawn across
@@ -372,6 +379,19 @@ impl App {
         let m = t.m;
         let screen = self.screen();
         let (scroll, offset, pressing) = (view.scroll, view.offset, view.pressing);
+        // The rows the screen shows are drawn before any of them is copied:
+        // a page whose canvas stops short of them, in rows or in columns,
+        // would otherwise put the page's own colour where they fall, which
+        // cuts a strip through whatever stands there.
+        if let Some((f, info)) = fresh
+            && self.frame.as_ref().is_some_and(|fr| {
+                let held = fr.canvas.held();
+                fr.canvas.cols() != (0..fr.canvas.w) || held.start > offset.max(0.0) as u32 || held.end < (offset + self.h as f32).min(fr.canvas.h as f32) as u32
+            })
+        {
+            self.draw_cols(f, info, self.w);
+            self.draw_rows(f, info, offset, offset + self.h as f32);
+        }
         // The light goes over its control, in the part of the screen the
         // control is drawn in, under whatever is laid over that part.
         let shine = |out: &mut Canvas, part: Group| {
@@ -769,6 +789,32 @@ mod tests {
                 assert_eq!(differs(&across), None, "{screen:?}: the first row drawn otherwise across");
             }
         }
+    }
+
+    /// A page is drawn across in quarters as it slides in, and `whole`
+    /// answers for the rows it holds, not the columns it has drawn: the
+    /// columns still to come are drawn before any of the page is shown, or
+    /// they stay the page's colour and cut a strip through what stands on
+    /// them.
+    #[test]
+    fn the_columns_a_page_has_not_drawn_across_are_drawn_before_it_shows() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        let mut whole = Canvas::new(W, H);
+        app.compose(&mut whole, &f, &i, "12:00", 0);
+        let across = (W / 4) as usize;
+        let right = |c: &Canvas| -> Vec<u8> {
+            (0..H as usize)
+                .flat_map(|y| c.data[(y * W as usize + across) * 4..(y * W as usize + W as usize) * 4].to_vec())
+                .collect()
+        };
+        let drawn = right(&whole);
+        // The frame a slide's first few frames leave: all its rows, a
+        // quarter of its columns.
+        app.cols = W / 4;
+        let mut part = Canvas::new(W, H);
+        app.compose(&mut part, &f, &i, "12:00", 0);
+        assert_eq!(right(&part), drawn, "the columns still to come are drawn before the page is shown");
     }
 
     #[test]
