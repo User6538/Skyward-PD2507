@@ -112,7 +112,6 @@ impl App {
         self.drop_button();
         self.adjusting = false;
         self.fling = None;
-        self.bounce = None;
         self.seek = None;
         self.pull = 0.0;
         self.cue = None;

@@ -236,8 +236,9 @@ impl App {
                     }
                 }
                 Drag::Scroll { .. } if self.pull != 0.0 => {
-                    // A page let go past its end springs back.
-                    self.bounce = Some(Spring::new(now, motion::rubber(self.pull, self.h as f32), 0.0, 0.4));
+                    // A page let go past its end comes back at once: what
+                    // holds it out there is the finger, and nothing springs
+                    // after it once the finger is gone.
                     self.pull = 0.0;
                     self.dirty = true;
                 }

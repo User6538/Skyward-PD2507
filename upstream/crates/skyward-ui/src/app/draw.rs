@@ -169,13 +169,12 @@ impl App {
         // What the page is drawn at, so that a log read later says whether a
         // frame was drawn blank because the page had drifted.
         eprintln!(
-            "compose {:?} scroll {:.1} pull {:.1} content {:.1} screen {:.1} bounce {} drag {}",
+            "compose {:?} scroll {:.1} pull {:.1} content {:.1} screen {:.1} drag {}",
             self.screen(),
             self.top().1,
             self.pull,
             self.height,
             self.h as f32,
-            self.bounce.is_some(),
             matches!(self.drag, Drag::Scroll { .. })
         );
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
@@ -459,8 +458,12 @@ impl App {
                 fold.draw(out, t, words, offset);
             }
             if frame.header {
+                // The large title fades out as it goes, sharp the whole way:
+                // a blur that deepened with the fade moved the glyphs about
+                // a pixel at a time as the page scrolled, which the panel
+                // shows as the title shaking.
                 let level = (1.0 - frame.title_lift(scroll) / m.dp(TITLE_FADE_DP)).clamp(0.0, 1.0);
-                draw_faded(out, big, 0.0, -frame.title_lift(offset), t.pal.text, level, (1.0 - level) * m.dp(TITLE_BLUR_DP));
+                draw_faded(out, big, 0.0, -frame.title_lift(offset), t.pal.text, level, 0.0);
             }
         }
         // The search page's round button and the home page's search bar
@@ -519,9 +522,11 @@ impl App {
         if frame.back || frame.button.is_some() {
             shine(out, Group::Fixed);
         }
+        // The bar's title comes in sharp too: its blur was taken a step at
+        // a time as the fade went on, so the title was seen to flicker
+        // between two of them as the page came to rest.
         let level = view.title;
-        let blur = if frame.hero.is_some() { 0.0 } else { (1.0 - level) * m.dp(TITLE_BLUR_DP) };
-        draw_faded(out, small, 0.0, 0.0, t.pal.text, level, blur);
+        draw_faded(out, small, 0.0, 0.0, t.pal.text, level, 0.0);
     }
 
     /// Where a page sliding in over the page left, or the page left
@@ -600,7 +605,7 @@ impl App {
         }
         let title = morph.title.get_or_insert_with(|| Blurs::new(widgets::big_title(&t, f, pages::HOME_TITLE)));
         let level = (1.0 - q / MORPH_TITLE_GONE).clamp(0.0, 1.0);
-        draw_faded(out, title, 0.0, rise - morph.scroll, t.pal.text, level, (1.0 - level) * m.dp(TITLE_BLUR_DP));
+        draw_faded(out, title, 0.0, rise - morph.scroll, t.pal.text, level, 0.0);
         if let Some((keys, top)) = &morph.keyboard {
             out.put(keys, (*top as f32 + (1.0 - q) * keys.h as f32).round() as i32, frame.bg);
         }
@@ -631,7 +636,6 @@ impl App {
         self.fling = None;
         self.glide = None;
         self.pull = 0.0;
-        self.bounce = None;
         self.seek = None;
         self.adjusting = false;
         self.titles = None;

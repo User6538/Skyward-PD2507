@@ -30,23 +30,18 @@ impl App {
         self.dirty = true;
     }
 
-    /// Whether the page is gliding, springing back, or easing on of its own
-    /// accord at `now`.
+    /// Whether the page is gliding, or easing on of its own accord at
+    /// `now`.
     pub(super) fn in_motion(&self, now: u64) -> bool {
-        self.fling.is_some_and(|fl| !fl.at(now).1) || self.bounce.is_some_and(|b| !b.at(now).1) || self.seek.is_some_and(|(_, s)| !s.at(now).1)
+        self.fling.is_some_and(|fl| !fl.at(now).1) || self.seek.is_some_and(|(_, s)| !s.at(now).1)
     }
 
-    /// Stop a page gliding, springing back or easing on of its own accord,
-    /// where it has got to, for a finger to hold: one past its end stays
-    /// out there as the finger's pull. Whether there was one.
+    /// Stop a page gliding or easing on of its own accord, where it has got
+    /// to, for a finger to hold. Whether there was one.
     pub(super) fn catch(&mut self, now: u64) -> bool {
         let glide = self.fling.take().is_some_and(|fl| !fl.at(now).1);
         let seeking = self.seek.take().is_some_and(|(_, s)| !s.at(now).1);
-        let spring = self.bounce.take().map(|b| b.at(now)).filter(|&(_, done)| !done);
-        if let Some((offset, _)) = spring {
-            self.pull = motion::unrubber(offset, self.h as f32);
-        }
-        glide || seeking || spring.is_some()
+        glide || seeking
     }
 
     /// Move the page `d` pixels under a dragging finger (positive moves it
@@ -238,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn pulling_past_the_top_resists_and_springs_back() {
+    fn pulling_past_the_top_resists_and_comes_back_at_once() {
         let f = fonts();
         let mut app = App::new(Screen::Reboot, W, H, PPD);
         app.touch(Touch::Down(700.0, 1000.0), &f, 0);
@@ -251,30 +246,26 @@ mod tests {
         app.touch(Touch::Move(700.0, 1400.0), &f, 1000);
         assert!(app.overscroll(1000) > shown);
         app.touch(Touch::Up, &f, 1400);
-        assert!(app.overscroll(1400) < 0.0);
-        assert_eq!(app.deadline(1400), Some(0));
+        // The finger was all that held it past the top: let go, it is back
+        // at once, with nothing left to ease back from.
+        assert_eq!(app.overscroll(1400), 0.0);
         app.tick(1500);
-        assert!(app.overscroll(1500) > app.overscroll(1400), "on its way back");
-        app.tick(3000);
-        assert_eq!(app.overscroll(3000), 0.0);
-        assert_eq!(app.deadline(3000), app.idle_due());
+        assert_eq!(app.overscroll(1500), 0.0);
+        assert_eq!(app.deadline(1500), app.idle_due());
     }
 
     #[test]
-    fn a_page_pulled_past_its_end_can_be_caught() {
+    fn a_page_let_go_past_its_end_is_back_at_once() {
         let f = fonts();
         let mut app = App::new(Screen::Reboot, W, H, PPD);
         app.touch(Touch::Down(700.0, 1000.0), &f, 0);
         app.touch(Touch::Move(700.0, 1500.0), &f, 500);
+        assert!(app.overscroll(500) < 0.0, "the finger holds it past the top");
         app.touch(Touch::Up, &f, 1000);
-        app.tick(1050);
-        let held = app.overscroll(1050);
-        app.touch(Touch::Down(700.0, 1200.0), &f, 1050);
+        assert_eq!(app.overscroll(1000), 0.0, "let go, it is back at once");
+        assert!(!app.in_motion(1000), "and nothing is left moving it");
         app.tick(1500);
-        assert!((app.overscroll(1500) - held).abs() < 1.0, "the finger holds it where it was");
-        app.touch(Touch::Up, &f, 1600);
-        app.tick(4000);
-        assert_eq!(app.overscroll(4000), 0.0);
+        assert_eq!(app.overscroll(1500), 0.0);
     }
 
     #[test]
@@ -371,19 +362,17 @@ mod tests {
     }
 
     #[test]
-    fn a_glide_into_the_end_swings_past_it_and_back() {
+    fn a_glide_into_the_end_stops_there() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 80.0);
-        let mut furthest: f32 = 0.0;
         for ms in (8..2000).step_by(8) {
             app.tick(lift + ms);
-            furthest = furthest.max(app.overscroll(lift + ms));
+            assert_eq!(app.overscroll(lift + ms), 0.0, "the page never shows past its end");
         }
-        assert_eq!(app.top().1, app.max_scroll());
-        assert!(furthest > app.theme().m.dp(8.0), "it ran on past the end: {furthest}");
-        assert_eq!(app.overscroll(lift + 2000), 0.0);
+        assert_eq!(app.top().1, app.max_scroll(), "it stops at the end");
+        assert!(!app.in_motion(lift + 2000), "and nothing carries it on");
         assert_eq!(app.deadline(lift + 2000), app.idle_due());
     }
 

@@ -698,13 +698,8 @@ const LONG_PRESS_MS: u64 = 400;
 const MIN_FLING_DP: f32 = 50.0;
 /// The fastest a page starts gliding, in dp per second.
 const MAX_FLING_DP: f32 = 8000.0;
-/// A glide running into a page's end faster than this, in dp per second,
-/// swings out on the slower spring.
-const HARD_BOUNCE_DP: f32 = 1667.0;
 /// Scroll, in dp, over which a large title fades out.
 const TITLE_FADE_DP: f32 = 20.0;
-/// Blur, in dp, of a title faded out completely.
-const TITLE_BLUR_DP: f32 = 25.0 / 3.0;
 /// A search bar folding away: its icon and words fade out over the first
 /// this many dp of the fold, then the bar over as many more, gone however
 /// faint once its foot reaches its top. A page let go with the bar folded
@@ -1118,8 +1113,6 @@ pub struct App {
     /// How far a dragging finger has pulled the page past an end:
     /// negative past the top, positive past the bottom.
     pull: f32,
-    /// The page springing back after being pulled or thrown past an end.
-    bounce: Option<Spring>,
     /// The back cue shrinking away after a swipe that did not go back:
     /// its edge, where it sits, and its depth.
     cue: Option<(bool, f32, Spring)>,
@@ -1226,7 +1219,6 @@ impl App {
             fling: None,
             glide: None,
             pull: 0.0,
-            bounce: None,
             cue: None,
             title: title_fade(start == Screen::About),
             bar: bar_fade(start == Screen::About),
@@ -1302,7 +1294,6 @@ impl App {
         let moving = self.display_on
             && (self.fling.is_some()
                 || self.glide.is_some()
-                || self.bounce.is_some()
                 || self.seek.is_some()
                 || sliding
                 || self.cue.is_some()
@@ -1434,11 +1425,8 @@ impl App {
                 self.dirty = true;
             }
             if next != y {
-                // The glide ran into an end: the speed it had left throws
-                // the page past it, and it springs back.
-                let speed = fling.velocity(now);
-                let period = if speed.abs() <= self.theme().m.dp(HARD_BOUNCE_DP) { 0.4 } else { 0.55 };
-                self.bounce = Some(Spring::new(now, 0.0, speed, period));
+                // The glide ran into an end: the page stops there, with
+                // nothing to spring back from past it.
                 self.fling = None;
             } else if done {
                 self.fling = None;
@@ -1452,16 +1440,6 @@ impl App {
                 self.scroll_rows(rows - scrolled);
             }
             self.glide = if done { None } else { Some((glide, pitch, rows)) };
-        }
-        if let Some(b) = self.bounce {
-            self.dirty = true;
-            // Whatever the animation says, a page never stays out past its
-            // end: a spring that has run far longer than any it starts with
-            // is put back by hand, so nothing can leave the page blank.
-            if b.at(now).1 || b.age(now) > 1500 {
-                self.bounce = None;
-                self.pull = 0.0;
-            }
         }
         if let Some((target, spring)) = self.seek {
             let (off, done) = spring.at(now);
@@ -1546,13 +1524,11 @@ impl App {
     }
 
     /// How far past its end the page shows at `now`: negative past the
-    /// top, positive past the bottom.
-    fn overscroll(&self, now: u64) -> f32 {
-        if self.pull != 0.0 {
-            motion::rubber(self.pull, self.h as f32)
-        } else {
-            self.bounce.map_or(0.0, |b| b.at(now).0)
-        }
+    /// top, positive past the bottom, and only as far as the finger holds
+    /// it there: a page let go comes back at once rather than on a spring,
+    /// which would move the whole screen a pixel at a time as it settles.
+    fn overscroll(&self, _now: u64) -> f32 {
+        motion::rubber(self.pull, self.h as f32)
     }
 
     /// Something laid over the page changed (the clock): compose again.
