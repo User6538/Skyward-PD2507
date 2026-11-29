@@ -1845,14 +1845,18 @@ impl<'a> Pages<'a> {
                 self.surface.present(&self.screen)?;
                 let presented = t1.elapsed().as_micros();
                 // Split, so that a slow frame says whether the drawing or the
-                // handing over of the picture took the time.
-                eprintln!(
-                    "frame {:?} in {} ms (compose {} us, present {} us)",
-                    self.app.screen(),
-                    t0.elapsed().as_millis(),
-                    composed,
-                    presented
-                );
+                // handing over of the picture took the time; said only by a
+                // build made to be read, a line a frame being worth more than
+                // the frame on a console's slow port.
+                if cfg!(debug_assertions) {
+                    eprintln!(
+                        "frame {:?} in {} ms (compose {} us, present {} us)",
+                        self.app.screen(),
+                        t0.elapsed().as_millis(),
+                        composed,
+                        presented
+                    );
+                }
                 if let Some(path) = self.dump {
                     fs::write(path, &self.screen.data).with_context(|| format!("write {}", path.display()))?;
                 }
