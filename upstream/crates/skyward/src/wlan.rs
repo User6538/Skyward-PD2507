@@ -631,6 +631,56 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         for path in skyward_modules::load(modules, &cfg.modules)? {
             skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
         }
+        for cmd in &cfg.pre_up {
+            skyward_sys::kmsg(&format!("wlan pre_up: {cmd}"))?;
+            let mut child = Process::new("sh")
+                .arg("-c")
+                .arg(cmd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .with_context(|| format!("spawn pre_up: {cmd}"))?;
+            // Capture stderr so a failed command's last words are in the
+            // kernel log, not lost to /dev/null.
+            let err = child.stderr.take();
+            let until = Instant::now() + Duration::from_secs(15);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        let code = status.code();
+                        if code == Some(0) {
+                            skyward_sys::kmsg(&format!("pre_up ok: {cmd}"))?;
+                        } else {
+                            let tail = err
+                                .and_then(|mut e| {
+                                    use std::io::Read;
+                                    let mut s = String::new();
+                                    e.read_to_string(&mut s).ok().map(|_| s)
+                                })
+                                .map(|s| s.lines().last().unwrap_or("").to_string())
+                                .unwrap_or_default();
+                            skyward_sys::kmsg(&format!(
+                                "pre_up WARNING: {cmd} exited code {:?}{} — continuing",
+                                code,
+                                if tail.is_empty() { String::new() } else { format!(": {tail}") }
+                            ))?;
+                        }
+                        break;
+                    }
+                    Ok(None) if Instant::now() < until => {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    Ok(None) => {
+                        // Still running after 15s — leave it going and move on.
+                        // A daemon that stays is expected; it is not a failure.
+                        skyward_sys::kmsg(&format!("pre_up still running (daemon), continuing: {cmd}"))?;
+                        break;
+                    }
+                    Err(e) => bail!("pre_up wait failed: {cmd}: {e}"),
+                }
+            }
+        }
         for w in &cfg.writes {
             fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
         }
