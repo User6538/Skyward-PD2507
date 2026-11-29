@@ -475,6 +475,30 @@ mod tests {
         assert!(!app.title.on && !app.bar.on);
     }
 
+    /// The bar's band is drawn over rather than composed from the page: the
+    /// clock, the lock and the network's fan keep the same edges whatever
+    /// scrolls under them, which is what they were seen to flicker against.
+    #[test]
+    fn the_band_under_the_bar_does_not_move_with_the_page() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.frame(&f, &i);
+        let t = app.theme();
+        let band = widgets::bar_bottom(&t).ceil() as u32;
+        let end = app.max_scroll();
+        let mut screen = Canvas::new(W, H);
+        let mut bands: Vec<Vec<u8>> = Vec::new();
+        for (k, at) in [end * 0.4, end * 0.9].into_iter().enumerate() {
+            let now = k as u64 * 4000;
+            scroll_to(&mut app, &f, at, now);
+            app.tick(now + 2000);
+            assert!(app.title.on && app.bar.on, "the bar and its title are in");
+            app.compose(&mut screen, &f, &i, "12:00", now + 2100);
+            bands.push(screen.data[..(band * W * 4) as usize].to_vec());
+        }
+        assert_eq!(bands[0], bands[1], "the band above the page is the same wherever the page stands");
+    }
+
     #[test]
     fn the_about_page_brings_title_and_bar_together_once_the_version_fades() {
         let (f, i) = (fonts(), info());

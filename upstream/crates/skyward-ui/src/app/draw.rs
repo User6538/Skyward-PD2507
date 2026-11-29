@@ -453,6 +453,15 @@ impl App {
                 self.spare.clear();
             }
             press_row(out);
+            // The band the bar sits over is the page's own colour, whatever
+            // the page shows there as it scrolls: the veil thins that out to
+            // almost nothing anyway, and the little of it that showed was
+            // taken in afresh, pixel by pixel, every frame, which is what
+            // the bar's words and marks were seen to flicker against. What
+            // belongs above the page — the titles, the `<`, the bar itself —
+            // is drawn after this.
+            let band = widgets::bar_bottom(t).ceil();
+            out.fill_rect(0.0, 0.0, out.w as f32, band, frame.bg);
             if let Some(fold) = &frame.fold {
                 let (_, words) = self.search_words.as_ref().expect("a folding search bar's words are made with its page");
                 fold.draw(out, t, words, offset);
