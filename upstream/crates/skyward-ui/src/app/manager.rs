@@ -327,7 +327,6 @@ impl App {
             return Vec::new();
         }
         *self.top_mut() = (page, 0.0, Focus::Unset);
-        self.fling = None;
         self.seek = None;
         self.pull = 0.0;
         self.snap = true;
@@ -351,7 +350,6 @@ impl App {
                 None => Focus::Unset,
             };
             self.top_mut().1 = self.state.folder_mut(screen).scroll_for(&folder);
-            self.fling = None;
             self.seek = None;
             self.pull = 0.0;
             self.snap = true;

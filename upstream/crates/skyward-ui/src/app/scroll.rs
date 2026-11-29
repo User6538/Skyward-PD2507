@@ -12,12 +12,18 @@ impl App {
 
     /// A page come to rest with its search bar part folded eases on from
     /// there to fold the bar away or unfold it whole, whichever is nearer.
-    pub(super) fn settle_fold(&mut self, now: u64) {
-        let Some(fr) = self.frame.as_ref() else { return };
+    pub(super) fn settle_fold(&mut self, _now: u64) {
         let at = self.top().1;
-        let rest = fr.settle(at).min(self.max_scroll());
+        let rest = {
+            let Some(fr) = self.frame.as_ref() else { return };
+            fr.settle(at).min(self.max_scroll())
+        };
+        // The page is put where it settles at once rather than eased there:
+        // a fold that eases moves the whole page a frame at a time, which is
+        // another animation the panel shows as the top of the page moving
+        // under the bar.
         if rest != at {
-            self.seek = Some((rest, Spring::new(now, at - rest, 0.0, FOLD_PERIOD)));
+            self.top_mut().1 = rest;
             self.dirty = true;
         }
     }
@@ -25,23 +31,20 @@ impl App {
     /// Scroll the page to `target` for the keys, easing there.
     pub(super) fn seek_to(&mut self, target: f32, now: u64) {
         let at = self.top().1;
-        self.fling = None;
         self.seek = (target != at).then(|| (target, Spring::new(now, at - target, 0.0, SEEK_PERIOD)));
         self.dirty = true;
     }
 
-    /// Whether the page is gliding, or easing on of its own accord at
-    /// `now`.
+    /// Whether the page is easing on of its own accord at `now`, which only
+    /// the keys ask of it: a finger's page stays where it is let go.
     pub(super) fn in_motion(&self, now: u64) -> bool {
-        self.fling.is_some_and(|fl| !fl.at(now).1) || self.seek.is_some_and(|(_, s)| !s.at(now).1)
+        self.seek.is_some_and(|(_, s)| !s.at(now).1)
     }
 
-    /// Stop a page gliding or easing on of its own accord, where it has got
-    /// to, for a finger to hold. Whether there was one.
+    /// Stop a page easing on of its own accord, where it has got to, for a
+    /// finger to hold. Whether there was one.
     pub(super) fn catch(&mut self, now: u64) -> bool {
-        let glide = self.fling.take().is_some_and(|fl| !fl.at(now).1);
-        let seeking = self.seek.take().is_some_and(|(_, s)| !s.at(now).1);
-        glide || seeking
+        self.seek.take().is_some_and(|(_, s)| !s.at(now).1)
     }
 
     /// Move the page `d` pixels under a dragging finger (positive moves it
@@ -175,22 +178,23 @@ mod tests {
         scroll_to(&mut app, &f, span + 50.0, 6000);
         assert_eq!(settle(&mut app, 6800), span + 50.0, "a page scrolled past the fold stays");
 
-        // A light flick down, a thousand pixels a second, let go past the
-        // fold, that glides to rest with the bar part folded.
+        // A light flick, let go in the fold: it settles there at once, with
+        // nothing gliding it on and nothing easing it in.
         scroll_to(&mut app, &f, span + 86.0, 8000);
         app.touch(Touch::Down(10.0, 1000.0), &f, 9000);
         for k in 1..=7u64 {
             app.touch(Touch::Move(10.0, 1000.0 + 8.0 * k as f32), &f, 9000 + 8 * k);
         }
         app.touch(Touch::Up, &f, 9056);
-        let glide = app.fling.expect("it glides");
-        let (rest, _) = glide.at(u64::MAX);
-        assert!(rest > 0.0 && rest < span, "this one comes to rest in the fold: {rest}");
-        let folded = if rest < span * FOLD_SETTLE { 0.0 } else { span };
-        assert_eq!(settle(&mut app, 9056), folded, "it settles there the same way");
+        let let_go = app.top().1;
+        assert!(let_go > 0.0 && let_go < span, "let go in the fold: {let_go}");
+        let folded = if let_go < span * FOLD_SETTLE { 0.0 } else { span };
+        assert_eq!(app.top().1, folded, "settled at once");
+        assert!(!app.in_motion(9056), "and nothing is left moving the page");
+        assert_eq!(settle(&mut app, 9056), folded, "and it stays there");
 
-        // Let go in the fold while still moving, too slowly to glide out of
-        // it: the bar settles at once from where it was let go.
+        // Let go in the fold while still moving: the bar settles at once
+        // too, from where the finger left it.
         scroll_to(&mut app, &f, 0.0, 12_000);
         app.touch(Touch::Down(10.0, 1000.0), &f, 13_000);
         for k in 1..=5u64 {
@@ -200,20 +204,8 @@ mod tests {
             app.touch(Touch::Move(10.0, 850.0 + 2.0 * k as f32), &f, 13_040 + 8 * k);
         }
         app.touch(Touch::Up, &f, 13_152);
-        assert_eq!(app.top().1, 122.0);
-        assert!(app.fling.is_none(), "no glide");
-        assert_eq!(app.seek.map(|(rest, _)| rest), Some(span), "it was let go past the mark");
-        assert_eq!(settle(&mut app, 13_152), span);
-
-        // A flick that carries the page out of the fold glides on.
-        scroll_to(&mut app, &f, 0.0, 16_000);
-        app.touch(Touch::Down(10.0, 1000.0), &f, 17_000);
-        for k in 1..=4u64 {
-            app.touch(Touch::Move(10.0, 1000.0 - 30.0 * k as f32), &f, 17_000 + 8 * k);
-        }
-        app.touch(Touch::Up, &f, 17_032);
-        let (end, _) = app.fling.expect("it glides").at(u64::MAX);
-        assert!(end > span, "on past the fold: {end}");
+        assert_eq!(app.top().1, span, "the bar folded away at once");
+        assert!(app.seek.is_none() && !app.in_motion(13_152), "nothing eases after the finger");
     }
 
     #[test]
@@ -385,41 +377,39 @@ mod tests {
         app.touch(Touch::Move(700.0, 2200.0), &f, 1008);
         app.touch(Touch::Move(700.0, 2000.0), &f, 1016);
         app.touch(Touch::Up, &f, 1100);
-        assert!(app.fling.is_none());
+        assert!(!app.in_motion(1100), "nothing carries the page on");
         assert_eq!(app.top().1, 400.0);
     }
 
     #[test]
-    fn touching_a_gliding_page_stops_it_without_pressing() {
+    fn a_flick_leaves_the_page_where_it_stopped() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 20.0);
-        app.tick(lift + 30);
-        assert!(app.fling.is_some(), "the page is gliding");
         let held = app.top().1;
+        assert!(held > 0.0, "the flick moved the page: {held}");
+        app.tick(lift + 500);
+        assert_eq!(app.top().1, held, "nothing glides it on");
         let (x, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Vibrate));
         assert!(y > 0.0 && y < H as f32, "the switch is on screen");
-        app.touch(Touch::Down(x, y), &f, lift + 40);
-        app.tick(lift + 500);
-        assert_eq!(app.top().1, held, "the page stopped under the finger");
-        app.touch(Touch::Up, &f, lift + 520);
-        assert!(app.state.vibrate, "the switch was not flipped");
-        assert!(app.fling.is_none());
+        app.touch(Touch::Down(x, y), &f, lift + 520);
+        app.touch(Touch::Up, &f, lift + 560);
+        assert!(app.state.vibrate, "the switch was flipped");
+        assert!(!app.in_motion(lift + 600), "and the page is still");
     }
 
     #[test]
-    fn an_edge_swipe_goes_back_over_a_gliding_page() {
+    fn an_edge_swipe_goes_back_after_a_flick() {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Settings, &f, &i);
         app.frame(&f, &i);
         let lift = flick(&mut app, &f, 1000, 20.0);
-        app.tick(lift + 30);
+        let held = app.top().1;
         app.touch(Touch::Down(10.0, 1600.0), &f, lift + 40);
         app.touch(Touch::Move(90.0, 1605.0), &f, lift + 48);
-        let under = app.top().1;
         app.tick(lift + 64);
-        assert!(app.top().1 > under, "the page glides on under the swipe");
+        assert_eq!(app.top().1, held, "the page stays where the flick left it");
         app.touch(Touch::Move(400.0, 1610.0), &f, lift + 72);
         app.touch(Touch::Up, &f, lift + 80);
         assert_eq!(app.screen(), Screen::Home);
@@ -434,23 +424,10 @@ mod tests {
         app.tick(lift + 30);
         app.touch(Touch::Down(10.0, 1600.0), &f, lift + 40);
         app.tick(lift + 48);
-        assert!(app.fling.is_some(), "landing at the edge leaves the glide going");
         app.touch(Touch::Move(12.0, 1500.0), &f, lift + 56);
-        assert!(app.fling.is_none(), "dragging the page catches it");
         let held = app.top().1;
         app.touch(Touch::Move(12.0, 1450.0), &f, lift + 64);
-        assert_eq!(app.top().1, held + 50.0, "and it follows the finger from there");
-    }
-
-    #[test]
-    fn a_button_stops_a_gliding_page() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Settings, W, H, PPD);
-        app.frame(&f, &i);
-        let lift = flick(&mut app, &f, 1000, 20.0);
-        assert!(app.fling.is_some(), "the page is gliding");
-        app.key(Key::Back, lift + 20);
-        assert!(app.fling.is_none());
+        assert_eq!(app.top().1, held + 50.0, "it follows the finger from there");
     }
 
     #[test]
@@ -465,12 +442,12 @@ mod tests {
         scroll_to(&mut app, &f, m.dp(TITLE_FADE_DP) + 2.0, 1000);
         assert!(app.title.on, "the large title is gone");
         assert!(!app.bar.on, "the content is not under the bar yet");
-        assert!(app.title.level(1900) < 1.0 && app.title.level(1900) > 0.0, "it eases in");
+        assert_eq!(app.title.level(1900), 1.0, "it comes in at once");
         assert_eq!(app.title.level(3000), 1.0);
         let under = content_top - widgets::bar_bottom(&app.theme()) - m.dp(20.0);
         scroll_to(&mut app, &f, under + 10.0, 4000);
         assert!(app.bar.on);
-        assert_eq!(app.bar.level(4800 + 100), 1.0, "the bar comes in 100 ms");
+        assert_eq!(app.bar.level(4800), 1.0, "the bar comes in at once");
         scroll_to(&mut app, &f, 0.0, 6000);
         assert!(!app.title.on && !app.bar.on);
     }
@@ -510,7 +487,7 @@ mod tests {
         assert!(!app.title.on && !app.bar.on);
         scroll_to(&mut app, &f, gone + 4.0, 1000);
         assert!(app.title.on && app.bar.on);
-        assert!((app.bar.level(1800 + 75) - 0.5).abs() < 0.01, "a straight 150 ms fade");
+        assert_eq!(app.bar.level(1800), 1.0, "it comes in at once");
     }
 
     #[test]

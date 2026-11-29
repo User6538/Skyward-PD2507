@@ -642,7 +642,6 @@ impl App {
     /// to; its first frame shows the bar as its scroll has it.
     pub(super) fn settle_page(&mut self) {
         self.height = 0.0;
-        self.fling = None;
         self.glide = None;
         self.pull = 0.0;
         self.seek = None;

@@ -243,21 +243,10 @@ impl App {
                     self.dirty = true;
                 }
                 Drag::Scroll { .. } => {
-                    // A finger lifted while still moving sends the page
-                    // gliding on. One lifted slower leaves it where it is,
-                    // but for a search bar part folded, which settles
-                    // folded or unfolded; so does one lifted in the fold
-                    // whose glide would end in it too.
-                    let speed = -self.tracker.velocity(now);
-                    let folding = |s: f32| self.frame.as_ref().is_some_and(|fr| fr.settle(s) != s);
-                    let glide = (speed.abs() >= m.dp(MIN_FLING_DP)).then(|| {
-                        let speed = speed.clamp(-m.dp(MAX_FLING_DP), m.dp(MAX_FLING_DP));
-                        Fling::new(now, scroll, speed, self.px_per_dp * 160.0)
-                    });
-                    match glide {
-                        Some(glide) if !(folding(scroll) && folding(glide.at(u64::MAX).0)) => self.fling = Some(glide),
-                        _ => self.settle_fold(now),
-                    }
+                    // A page stays where the finger left it: no flick sends
+                    // it gliding on, and a search bar part folded settles at
+                    // once, folded or unfolded.
+                    self.settle_fold(now);
                 }
                 Drag::Edge { armed: true, .. } => fx.extend(self.back(now)),
                 Drag::Edge { start, from_left, x, cy, .. } => {
@@ -345,8 +334,7 @@ impl App {
     /// goes down first waits [`CHORD_MS`] for the other, or until it is let
     /// go, and then does what it does alone, as pressed when it went down.
     pub fn key(&mut self, key: Key, now: u64) -> Vec<Effect> {
-        // Any button stops a gliding page, and brings a sliding one to rest.
-        self.fling = None;
+        // Any button brings a sliding page to rest.
         self.end_turn();
         if let Some((first, at)) = self.chord
             && matches!((first, key), (Key::Power, Key::VolumeDown) | (Key::VolumeDown, Key::Power))

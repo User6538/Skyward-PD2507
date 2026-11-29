@@ -708,7 +708,6 @@ const TITLE_FADE_DP: f32 = 20.0;
 /// Fitted to frames of the stock settings on a Xiaomi 17 Ultra.
 const FOLD_FADE_DP: f32 = 26.0;
 const FOLD_SETTLE: f32 = 0.5;
-const FOLD_PERIOD: f32 = 0.354;
 /// How far, in dp, a swipe from an edge has to come in to go back.
 const BACK_SWIPE_DP: f32 = 56.0;
 /// The back cue sits this far, in dp, above where the finger came down,
@@ -1105,8 +1104,6 @@ pub struct App {
     toast: Option<(String, u64)>,
     drag: Drag,
     tracker: Tracker,
-    /// The page gliding on after a flick.
-    fling: Option<Fling>,
     /// A terminal's screen or the editor's text gliding on after a flick:
     /// the glide, a row's height, and how many rows it has scrolled so far.
     glide: Option<(Fling, f32, isize)>,
@@ -1216,7 +1213,6 @@ impl App {
             toast: None,
             drag: Drag::Idle,
             tracker: Tracker::default(),
-            fling: None,
             glide: None,
             pull: 0.0,
             cue: None,
@@ -1292,8 +1288,7 @@ impl App {
     pub fn deadline(&self, now: u64) -> Option<u64> {
         let sliding = matches!(self.button, Some((_, Press::Slide { .. }))) && self.state.confirm < 1.0;
         let moving = self.display_on
-            && (self.fling.is_some()
-                || self.glide.is_some()
+            && (self.glide.is_some()
                 || self.seek.is_some()
                 || sliding
                 || self.cue.is_some()
@@ -1416,23 +1411,6 @@ impl App {
                 self.dirty = true;
             }
         }
-        if let Some(fling) = self.fling {
-            let (y, done) = fling.at(now);
-            let next = y.clamp(0.0, self.max_scroll());
-            let top = self.top_mut();
-            if next != top.1 {
-                top.1 = next;
-                self.dirty = true;
-            }
-            if next != y {
-                // The glide ran into an end: the page stops there, with
-                // nothing to spring back from past it.
-                self.fling = None;
-            } else if done {
-                self.fling = None;
-                self.settle_fold(now);
-            }
-        }
         if let Some((glide, pitch, scrolled)) = self.glide {
             let (y, done) = glide.at(now);
             let rows = (y / pitch).trunc() as isize;
@@ -1513,12 +1491,16 @@ impl App {
         })
     }
 
-    /// Bring the bar and its title in or out as the page scrolls.
-    fn follow_scroll(&mut self, now: u64) {
+    /// Bring the bar and its title in or out as the page scrolls: at once,
+    /// rather than eased in and out. An easing changes the pixels of the
+    /// top band every frame while it runs, which on the panel reads as the
+    /// title flickering; so the band changes only when the page crosses the
+    /// line that puts the title, or the bar, there.
+    fn follow_scroll(&mut self, _now: u64) {
         let Some((title, bar)) = self.bar_wanted() else { return };
-        self.title.set(title, now);
-        self.bar.set(bar, now);
-        if self.title.moving(now) || self.bar.moving(now) {
+        if self.title.on != title || self.bar.on != bar {
+            self.title.jump(title);
+            self.bar.jump(bar);
             self.dirty = true;
         }
     }
