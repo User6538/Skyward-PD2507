@@ -634,13 +634,29 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         // Trigger the stock init's WiFi service chain: the stock
         // init.recovery.wifi.rc defines two property-triggered steps that
         // bring_up never set. survival.start.service starts conninfra_loader,
-        // which sets vendor.connsys.driver.ready and starts wlan_assistant to
-        // bring up wlan_drv; wmtwifi.power.enable makes init write
-        // /dev/wmtWifi 1 to power on the chip. Both are in the untouched
-        // stock .rc, so init runs them in its own order with its own error
-        // handling.
+        // which loads the firmware and sets vendor.connsys.driver.ready=yes,
+        // then starts wlan_assistant to bring up wlan_drv.
         skyward_sys::set_prop("survival.start.service", "true")
             .with_context(|| "trigger survival.start.service")?;
+        // Wait for conninfra_loader to finish loading firmware before
+        // powering on the chip: wmtwifi.power.enable makes init write
+        // /dev/wmtWifi 1, which only takes effect once conninfra has its
+        // firmware. conninfra_loader sets vendor.connsys.driver.ready=yes
+        // when done, so poll for it rather than fire-and-forget — firing
+        // power-on too early leaves the chip unpowered and wlan0 silent.
+        let until_ready = Instant::now() + Duration::from_secs(10);
+        loop {
+            if skyward_sys::prop("vendor.connsys.driver.ready").as_deref() == Some("yes") {
+                break;
+            }
+            if Instant::now() >= until_ready {
+                skyward_sys::kmsg("conninfra not ready in 10s, powering on anyway")?;
+                break;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        // wmtwifi.power.enable makes init write /dev/wmtWifi 1 to power on
+        // the chip — the .rc's step 2 that nobody sets in recovery.
         skyward_sys::set_prop("wmtwifi.power.enable", "true")
             .with_context(|| "trigger wmtwifi.power.enable")?;
         for w in &cfg.writes {
