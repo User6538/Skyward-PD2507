@@ -1159,7 +1159,7 @@ fn battery_states(f: &Fonts, t: &Theme) -> Canvas {
         let mut bar = Canvas::new(t.m.w, row);
         bar.clear(t.pal.bg);
         widgets::status_bar(&mut bar, t, f, &Bar { clock: CLOCK, battery: Some(battery), wlan: None, data: None, slot: None, temp: None }, t.pal.status);
-        sheet.put(&bar, (row as usize * k) as i32);
+        sheet.put(&bar, (row as usize * k) as i32, t.pal.bg);
     }
     sheet
 }
@@ -1508,7 +1508,7 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
     let frame = app.whole_frame(f, info);
     let mut c = Canvas::new(frame.canvas.w, frame.height(&t) as u32);
     c.clear(frame.bg);
-    c.put(&frame.canvas, 0);
+    c.put(&frame.canvas, 0, frame.bg);
     if let Some(fold) = &frame.fold {
         fold.draw(&mut c, &t, &widgets::search_words(&t, f, fold.bar, fold.hint), 0.0);
     }
@@ -1517,14 +1517,14 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
         for k in 0..rows.count() {
             let mut row = Canvas::new(c.w, (rows.edges[k + 1] - rows.edges[k]) as u32);
             pages::row(screen, &cx, k, &mut row);
-            c.put(&row, rows.edges[k] as i32);
+            c.put(&row, rows.edges[k] as i32, frame.bg);
         }
     }
     if let Some(p) = &frame.pinned {
-        c.put(&p.canvas, p.top.round() as i32);
+        c.put(&p.canvas, p.top.round() as i32, frame.bg);
     }
     if let Some(d) = &frame.dock {
-        c.put(&d.canvas, (c.h - d.canvas.h) as i32);
+        c.put(&d.canvas, (c.h - d.canvas.h) as i32, frame.bg);
     }
     widgets::status_bar(&mut c, &t, f, &app.bar(CLOCK, info), t.pal.status);
     c
