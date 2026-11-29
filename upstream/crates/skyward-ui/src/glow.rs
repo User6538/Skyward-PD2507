@@ -375,8 +375,13 @@ pub struct Layer<'a> {
 /// and lay `layer` over it.
 pub fn paint(out: &mut Canvas, field: &Field, fade: f32, layer: &Layer, dither: &Dither) {
     let w = out.w as usize;
-    assert_eq!(dither.w, w, "the dither was made for this screen");
-    assert!(out.whole() && layer.canvas.whole(), "the field fills a whole screen under a whole page");
+    debug_assert_eq!(dither.w, w, "the dither was made for this screen");
+    debug_assert!(out.whole(), "the field fills a whole screen");
+    // A page row the page does not hold is its field and nothing over it:
+    // the cards it has not drawn yet show the colour under them rather than
+    // what the memory held.
+    let (held, cols) = (layer.canvas.held(), layer.canvas.cols());
+    let whole_cols = cols == (0..layer.canvas.w);
     let clear = [Run { x0: 0, x1: w as u16, cover: Cover::Clear }];
     let mut start = vec![[0i32; 3]; field.cols - 1];
     let mut step = vec![[0i32; 3]; field.cols - 1];
@@ -389,7 +394,9 @@ pub fn paint(out: &mut Canvas, field: &Field, fade: f32, layer: &Layer, dither: 
         let py = y as isize + layer.offset;
         let inside = usize::try_from(py).ok().filter(|&p| p < layer.runs.len());
         let runs: &[Run] = inside.map_or(&clear, |p| &layer.runs[p]);
-        let src = inside.map(|p| layer.canvas.data[p * w * 4..(p + 1) * w * 4].as_chunks::<4>().0);
+        let src = inside
+            .filter(|&p| whole_cols && held.contains(&(p as u32)))
+            .map(|p| layer.canvas.data[layer.canvas.at(0, p as i32)..][..w * 4].as_chunks::<4>().0);
         for run in runs {
             let (x0, x1) = (run.x0 as usize, run.x1 as usize);
             let px = &mut row[x0..x1];

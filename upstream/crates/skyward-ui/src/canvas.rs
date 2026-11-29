@@ -95,19 +95,12 @@ impl Canvas {
         Self { w, h, data, top, bottom, left, span }
     }
 
-    /// A canvas `w` × `h` that holds rows `rows` of it whole, as whatever
-    /// its memory held before: for drawing into a part at a time, where
-    /// what is not drawn yet is never shown.
-    pub fn unfilled(w: u32, h: u32, rows: std::ops::Range<u32>) -> Self {
-        let (top, bottom) = (rows.start.min(h), rows.end.clamp(rows.start.min(h), h));
-        let n = (w * (bottom - top) * 4) as usize;
-        let mut data = kept(n);
-        if data.len() >= n {
-            data.truncate(n);
-        } else {
-            data.resize(n, 0);
-        }
-        Self { w, h, data, top, bottom, left: 0, span: w }
+    /// A canvas `w` × `h` that holds rows `rows` of it whole, every pixel of
+    /// them `color`: for drawing into a part at a time, where what is not
+    /// drawn yet is the page's own colour rather than whatever the memory
+    /// held before, which the panel would show as it was.
+    pub fn unfilled(w: u32, h: u32, rows: std::ops::Range<u32>, color: Rgba) -> Self {
+        Self::band(w, h, rows, 0..w, color)
     }
 
     /// Keep memory for `n` canvases `w` × `h`, written to once, for the
@@ -131,6 +124,22 @@ impl Canvas {
     /// Whether the canvas holds all of itself.
     pub fn whole(&self) -> bool {
         self.held() == (0..self.h) && self.cols() == (0..self.w)
+    }
+
+    /// This canvas as one that holds all of itself, every pixel it holds
+    /// nothing of `bg`: for what lays two pages over one another, which
+    /// takes whole pages and would otherwise show the memory's last.
+    pub fn whole_with(&self, bg: Rgba) -> Canvas {
+        let mut out = Canvas::band(self.w, self.h, 0..self.h, 0..self.w, bg);
+        let (held, cols) = (self.held(), self.cols());
+        let row = self.w as usize * 4;
+        let n = (cols.end - cols.start) as usize * 4;
+        for y in held {
+            let dst = y as usize * row + cols.start as usize * 4;
+            let at = self.at(cols.start as i32, y as i32);
+            out.data[dst..dst + n].copy_from_slice(&self.data[at..at + n]);
+        }
+        out
     }
 
     /// Write the canvas, which holds all of itself, as a PNG of what the
@@ -194,7 +203,7 @@ impl Canvas {
 
     /// Where the pixel (`x`, `y`) of a row and column held starts in `data`.
     #[inline]
-    fn at(&self, x: i32, y: i32) -> usize {
+    pub(crate) fn at(&self, x: i32, y: i32) -> usize {
         (((y - self.top as i32) * self.span as i32 + x - self.left as i32) * 4) as usize
     }
 
@@ -380,9 +389,16 @@ impl Canvas {
     /// (black laid over it, 0 to 1), and black past its right edge. Both
     /// pages are as big as this canvas, and each of its pixels is written
     /// once.
-    pub fn slide(&mut self, front: &Canvas, behind: &Canvas, at: i32, shift: i32, dim: f32, radius: f32) {
-        assert!((front.w, front.h) == (self.w, self.h) && (behind.w, behind.h) == (self.w, self.h), "the pages are one size");
-        assert!(self.whole() && front.whole() && behind.whole(), "pages slide whole");
+    pub fn slide(&mut self, front: &Canvas, behind: &Canvas, at: i32, shift: i32, dim: f32, radius: f32, bg: Rgba) {
+        debug_assert!((front.w, front.h) == (self.w, self.h) && (behind.w, behind.h) == (self.w, self.h), "the pages are one size");
+        debug_assert!(self.whole(), "pages slide on a whole screen");
+        // A page not drawn whole slides as one that is, its own colour where
+        // it holds nothing: a page left in the frames it was drawn across
+        // never puts the memory's last on the panel.
+        if !(front.whole() && behind.whole()) {
+            let (front, behind) = (front.whole_with(bg), behind.whole_with(bg));
+            return self.slide(&front, &behind, at, shift, dim, radius, bg);
+        }
         let (w, h) = (self.w as i32, self.h as i32);
         let (at, shift) = (at.clamp(0, w), shift.clamp(0, w));
         let keep = ((1.0 - dim.clamp(0.0, 1.0)) * 256.0).round() as u32;
@@ -442,29 +458,45 @@ impl Canvas {
         out
     }
 
-    /// Copy the opaque `strip`, as wide as this canvas, over it with its top
-    /// row at `y`; rows past either edge are left out.
-    pub fn put(&mut self, strip: &Canvas, y: i32) {
-        assert_eq!(strip.w, self.w, "a strip spans the canvas");
-        assert!(self.whole() && strip.whole(), "a strip is put whole on a whole canvas");
-        let first = (-y).clamp(0, strip.h as i32);
-        let last = (self.h as i32 - y).clamp(first, strip.h as i32);
-        if first == last {
+    /// Copy the `strip`, as wide as this canvas, over it with its top row at
+    /// `y`; rows and columns `strip` holds nothing of take `bg` there, so
+    /// what was never drawn shows the page's colour rather than the memory's
+    /// last. Rows past either edge are left out.
+    pub fn put(&mut self, strip: &Canvas, y: i32, bg: Rgba) {
+        debug_assert_eq!(strip.w, self.w, "a strip spans the canvas");
+        debug_assert!(self.whole(), "a strip is put on a whole canvas");
+        if strip.w != self.w || !self.whole() {
             return;
         }
+        let first = (-y).clamp(0, strip.h as i32);
+        let last = (self.h as i32 - y).clamp(first, strip.h as i32);
+        let (held, cols) = (strip.held(), strip.cols());
         let row = self.w as usize * 4;
-        let dst = (y + first) as usize * row;
-        let n = (last - first) as usize * row;
-        self.data[dst..dst + n].copy_from_slice(&strip.data[first as usize * row..first as usize * row + n]);
+        for at in first..last {
+            let dst = ((y + at) as usize) * row;
+            let line = &mut self.data[dst..dst + row];
+            for px in line.as_chunks_mut::<4>().0 {
+                *px = [bg.r, bg.g, bg.b, bg.a];
+            }
+            if at < held.start as i32 || at >= held.end as i32 {
+                continue;
+            }
+            let from = strip.at(cols.start as i32, at);
+            let n = (cols.end - cols.start) as usize * 4;
+            line[cols.start as usize * 4..cols.end as usize * 4].copy_from_slice(&strip.data[from..from + n]);
+        }
     }
 
-    /// Copy rows `from..to` of the opaque `src`, as wide as this canvas,
-    /// over it with the first of them at `y`; rows past either edge, of
-    /// either canvas, are left out. Those that land on this canvas are rows
-    /// `src` holds.
-    pub fn put_rows(&mut self, src: &Canvas, from: i32, to: i32, y: i32) {
-        assert_eq!(src.w, self.w, "the rows span the canvas");
-        assert!(self.whole(), "rows are put on a whole canvas");
+    /// Copy rows `from..to` of the `src`, as wide as this canvas, over it
+    /// with the first of them at `y`; rows past either edge, of either
+    /// canvas, are left out, and rows and columns `src` holds nothing of
+    /// take `bg` there.
+    pub fn put_rows(&mut self, src: &Canvas, from: i32, to: i32, y: i32, bg: Rgba) {
+        debug_assert_eq!(src.w, self.w, "the rows span the canvas");
+        debug_assert!(self.whole(), "rows are put on a whole canvas");
+        if src.w != self.w || !self.whole() {
+            return;
+        }
         // Rows asked for above `src`'s top are left out, the rest landing
         // where they would have.
         let skip = (-from).max(0);
@@ -472,16 +504,22 @@ impl Canvas {
         let n = (to - from).max(0);
         let first = (-y).clamp(0, n);
         let last = (self.h as i32 - y).clamp(first, n);
-        if first == last {
-            return;
-        }
-        let held = src.held();
-        assert!(held.start as i32 <= from + first && from + last <= held.end as i32, "the rows put are held");
-        assert_eq!(src.cols(), 0..src.w, "the rows put are held whole");
+        let (held, cols) = (src.held(), src.cols());
         let row = self.w as usize * 4;
-        let (dst, at) = ((y + first) as usize * row, src.at(0, from + first));
-        let len = (last - first) as usize * row;
-        self.data[dst..dst + len].copy_from_slice(&src.data[at..at + len]);
+        for at in first..last {
+            let source = from + at;
+            let dst = ((y + at) as usize) * row;
+            let line = &mut self.data[dst..dst + row];
+            for px in line.as_chunks_mut::<4>().0 {
+                *px = [bg.r, bg.g, bg.b, bg.a];
+            }
+            if source < held.start as i32 || source >= held.end as i32 {
+                continue;
+            }
+            let start = src.at(cols.start as i32, source);
+            let n = (cols.end - cols.start) as usize * 4;
+            line[cols.start as usize * 4..cols.end as usize * 4].copy_from_slice(&src.data[start..start + n]);
+        }
     }
 
     /// Each row as runs of clear, solid and partly covered pixels, for
@@ -1243,15 +1281,16 @@ mod tests {
 
     #[test]
     fn rows_land_where_asked_and_are_cut_at_either_canvas_edge() {
+        let clear = Rgba { r: 0, g: 0, b: 0, a: 0 };
         let src = graded(10);
         let mut c = Canvas::new(2, 4);
-        c.put_rows(&src, 2, 5, 1);
+        c.put_rows(&src, 2, 5, 1, clear);
         assert_eq!(greys(&c), [0, 2, 3, 4]);
         let mut c = Canvas::new(2, 4);
-        c.put_rows(&src, -2, 3, 0);
-        assert_eq!(greys(&c), [0, 0, 0, 1], "rows above the source's top are not there to copy");
+        c.put_rows(&src, -2, 3, 0, clear);
+        assert_eq!(greys(&c), [0, 0, 0, 1], "rows above the source's top are its own colour");
         let mut c = Canvas::new(2, 4);
-        c.put_rows(&src, 6, 10, -1);
+        c.put_rows(&src, 6, 10, -1, clear);
         assert_eq!(greys(&c), [7, 8, 9, 0], "rows above this canvas's top are left out");
     }
 
@@ -1303,14 +1342,15 @@ mod tests {
 
     #[test]
     fn a_page_slid_over_another_shows_the_one_behind_shifted_and_darkened() {
+        let clear = Rgba { r: 0, g: 0, b: 0, a: 0 };
         let (front, behind) = (columns(10, 4, 100), columns(10, 4, 0));
         let mut c = Canvas::new(10, 4);
-        c.slide(&front, &behind, 4, 2, 0.5, 0.0);
+        c.slide(&front, &behind, 4, 2, 0.5, 0.0, clear);
         assert_eq!(row_greys(&c, 1), [10, 15, 20, 25, 100, 110, 120, 130, 140, 150]);
-        c.slide(&front, &behind, 6, 1, 0.5, 0.0);
+        c.slide(&front, &behind, 6, 1, 0.5, 0.0, clear);
         assert_eq!(row_greys(&c, 2), [5, 10, 15, 20, 25, 30, 100, 110, 120, 130]);
         // The page behind, shifted far left, is black past its right edge.
-        c.slide(&front, &behind, 8, 3, 0.0, 0.0);
+        c.slide(&front, &behind, 8, 3, 0.0, 0.0, clear);
         assert_eq!(row_greys(&c, 0), [30, 40, 50, 60, 70, 80, 90, 0, 100, 110]);
     }
 
@@ -1318,7 +1358,7 @@ mod tests {
     fn a_page_sliding_rounds_its_leading_corners() {
         let behind = Canvas::new(20, 20);
         let mut c = Canvas::new(20, 20);
-        c.slide(&columns(20, 20, 50), &behind, 5, 0, 0.0, 6.0);
+        c.slide(&columns(20, 20, 50), &behind, 5, 0, 0.0, 6.0, Rgba { r: 0, g: 0, b: 0, a: 0 });
         let at = |x: u32, y: u32| c.data[((y * 20 + x) * 4) as usize];
         assert_eq!(at(5, 10), 50, "the edge is straight between the corners");
         assert_eq!(at(4, 10), 0);
