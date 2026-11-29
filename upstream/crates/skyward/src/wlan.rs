@@ -13,9 +13,10 @@ use skyward_net::supplicant::{self, Bss, Control, Event as Told, Security};
 use skyward_net::wlan::{self, Joined, Link, Next, Power, Stage, Traffic, Wlan};
 use skyward_sys::worker::{self, Teller};
 use std::fs;
+use std::io::Write;
 use std::net::Ipv4Addr;
 use std::os::fd::RawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +58,37 @@ const TRAFFIC: Duration = Duration::from_secs(1);
 
 /// How long after the network gave no address it is asked again.
 const RETRY: Duration = Duration::from_secs(10);
+
+/// The character device MTK's WiFi chip is switched through: what the stock
+/// init.recovery.wifi.rc writes `1` to on `wmtwifi.power.enable=true`, done
+/// here instead, so a write the driver turns away is seen and retried
+/// rather than left to init's log.
+const WMTWIFI: &str = "/dev/wmtWifi";
+
+/// The module whose load makes this the MTK chain, the one whose platform
+/// the property-triggered services below belong to.
+const CONNSYS: &str = "conninfra";
+
+/// How long the WMT device and conninfra may take to be up.
+const CONNSYS_WAIT: Duration = Duration::from_secs(20);
+
+/// How long conninfra_loader may take to say the driver is ready, which it
+/// does only after the connsys firmware is in.
+const READY_WAIT: Duration = Duration::from_secs(8);
+
+/// How long wlan_assistant may take to be started.
+const NVRAM_WAIT: Duration = Duration::from_secs(5);
+
+/// How long the driver is left alone after wlan_assistant starts, so the
+/// NVRAM it writes over the WMT device is in before the chip comes up.
+const NVRAM_SETTLE: Duration = Duration::from_millis(1500);
+
+/// How long a power-on write may keep failing before the WLAN is given up on.
+const POWER_WAIT: Duration = Duration::from_secs(10);
+
+/// How long the chip is left to boot its firmware once given power, before
+/// a supplicant is asked to open an interface it cannot use yet.
+const POWER_SETTLE: Duration = Duration::from_millis(800);
 
 /// What the screen asks of the WLAN.
 pub enum Command {
@@ -338,6 +370,15 @@ impl Station {
             end(&mut r.child, Some(&r.control));
         }
         if let Err(e) = iface::set_up(&self.cfg.interface, false) {
+            let _ = skyward_sys::kmsg(&format!("{e:#}"));
+        }
+        // Cut the chip's power as the .rc's false trigger does, so the next
+        // on() powers it up instead of writing 1 to a chip already up.
+        let wmt = fs::metadata(WMTWIFI).map(|m| m.file_type().is_char_device()).unwrap_or(false);
+        if self.cfg.modules.iter().any(|m| m == CONNSYS)
+            && wmt
+            && let Err(e) = power(false)
+        {
             let _ = skyward_sys::kmsg(&format!("{e:#}"));
         }
         self.state = Wlan::default();
@@ -631,34 +672,47 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         for path in skyward_modules::load(modules, &cfg.modules)? {
             skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
         }
-        // Trigger the stock init's WiFi service chain: the stock
-        // init.recovery.wifi.rc defines two property-triggered steps that
-        // bring_up never set. survival.start.service starts conninfra_loader,
-        // which loads the firmware and sets vendor.connsys.driver.ready=yes,
-        // then starts wlan_assistant to bring up wlan_drv.
-        skyward_sys::set_prop("survival.start.service", "true")
-            .with_context(|| "trigger survival.start.service")?;
-        // Wait for conninfra_loader to finish loading firmware before
-        // powering on the chip: wmtwifi.power.enable makes init write
-        // /dev/wmtWifi 1, which only takes effect once conninfra has its
-        // firmware. conninfra_loader sets vendor.connsys.driver.ready=yes
-        // when done, so poll for it rather than fire-and-forget — firing
-        // power-on too early leaves the chip unpowered and wlan0 silent.
-        let until_ready = Instant::now() + Duration::from_secs(10);
-        loop {
-            if skyward_sys::prop("vendor.connsys.driver.ready").as_deref() == Some("yes") {
-                break;
-            }
-            if Instant::now() >= until_ready {
-                skyward_sys::kmsg("conninfra not ready in 10s, powering on anyway")?;
-                break;
-            }
-            thread::sleep(Duration::from_millis(200));
+    }
+    // MTK's chip is brought up by the stock init's own chain, which the stock
+    // init.recovery.wifi.rc only offers behind properties nobody sets in a
+    // recovery: survival.start.service starts conninfra_loader, and
+    // vendor.connsys.driver.ready mounts nvdata and starts wlan_assistant,
+    // which writes the phone's NVRAM into the driver. Qualcomm's chip is
+    // powered by `writes` alone, so this is MTK's. It is gone through on every
+    // on(), even where the interface already shows: the driver's modules stay
+    // loaded after an on() that gave up, the chip's power does not, and only
+    // the chain above can tell them apart.
+    if cfg.modules.iter().any(|m| m == CONNSYS) {
+        if skyward_sys::prop("vendor.connsys.driver.ready").as_deref() != Some("yes") {
+            skyward_sys::set_prop("survival.start.service", "true")
+                .with_context(|| "trigger survival.start.service")?;
         }
-        // wmtwifi.power.enable makes init write /dev/wmtWifi 1 to power on
-        // the chip — the .rc's step 2 that nobody sets in recovery.
-        skyward_sys::set_prop("wmtwifi.power.enable", "true")
-            .with_context(|| "trigger wmtwifi.power.enable")?;
+        // Nothing can be powered on before the chain has done its part:
+        // /dev/wmtWifi is made by wmt_chrdev_wifi_connac3 as wlan_drv loads,
+        // and the driver only takes the NVRAM once conninfra reports ready.
+        wait_wmt(CONNSYS_WAIT)?;
+        // conninfra_loader is a oneshot the chain above started, and it can
+        // fail on a stack someone else loaded first; a ready that never comes
+        // is worth saying out loud and going on from, since the power-on
+        // write below is the one whose errno decides.
+        if let Err(e) = skyward_sys::wait_prop("vendor.connsys.driver.ready", "yes", READY_WAIT) {
+            let _ = skyward_sys::kmsg(&format!("{e:#}; powering on all the same"));
+        }
+        if let Err(e) = skyward_sys::wait_prop("init.svc.wlan_assistant", "running", NVRAM_WAIT) {
+            let _ = skyward_sys::kmsg(&format!("{e:#}"));
+        }
+        // wlan_assistant is started by that same ready trigger and writes the
+        // NVRAM over this device; powering on first boots the chip without
+        // it, which is why the old single setprop looked like it did nothing.
+        thread::sleep(NVRAM_SETTLE);
+        power_on()?;
+        skyward_sys::kmsg("the chip took the power on")?;
+        // The write only asks the driver to power it; its firmware loads
+        // after that, and a supplicant started in the middle of it fails on
+        // an interface that is not there yet.
+        thread::sleep(POWER_SETTLE);
+    }
+    if !net.exists() {
         for w in &cfg.writes {
             fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
         }
@@ -669,6 +723,52 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         }
     }
     iface::set_up(&cfg.interface, true)
+}
+
+/// Wait until the WMT device the chip's power is switched through is there
+/// as a character device: only the wmt_chrdev module makes it, and a `write
+/// /dev/wmtWifi 1` before that is a write to nothing at all.
+fn wait_wmt(timeout: Duration) -> Result<()> {
+    let until = Instant::now() + timeout;
+    loop {
+        if fs::metadata(WMTWIFI).map(|m| m.file_type().is_char_device()).unwrap_or(false) {
+            return Ok(());
+        }
+        ensure!(Instant::now() < until, "{WMTWIFI} is not a character device {} seconds in", timeout.as_secs());
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Switch the chip's power the way init's own property triggers do, and give
+/// back what the driver said: the write is the whole of the .rc's step 2, so
+/// its errno is the only word on whether the chip came up.
+fn power(on: bool) -> Result<()> {
+    let value = if on { "1" } else { "0" };
+    let mut device = fs::OpenOptions::new()
+        .write(true)
+        .open(WMTWIFI)
+        .with_context(|| format!("open {WMTWIFI} to write {value}"))?;
+    device.write_all(value.as_bytes()).with_context(|| format!("write {value} to {WMTWIFI}"))
+}
+
+/// Power the chip on, keeping at a write the driver turned away: the NVRAM
+/// wlan_assistant writes over the same device and the chip's own boot race
+/// each other, so a write that comes back an error is worth another go
+/// rather than being given up on as init would.
+fn power_on() -> Result<()> {
+    let until = Instant::now() + POWER_WAIT;
+    loop {
+        match power(true) {
+            Ok(()) => return Ok(()),
+            Err(e) if Instant::now() >= until => {
+                return Err(e.context(format!("power the chip on over {WMTWIFI} within {} seconds", POWER_WAIT.as_secs())));
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("{e:#}; powering the chip on again"));
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
 }
 
 /// Put a file the driver asks for where the firmware loader looks.
