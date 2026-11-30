@@ -51,7 +51,10 @@ impl App {
         let (q, speed, title, cancel) = match self.morph.take() {
             Some(m) => {
                 let (q, _) = m.at(now);
-                let speed = (q - m.at(now.saturating_sub(8)).0) / 0.008;
+                // A move caught up with, or one whose last frames came a
+                // while ago, reads as a speed the spring would fly off at;
+                // what a bar a screen across looks like is what it moves at.
+                let speed = ((q - m.at(now.saturating_sub(8)).0) / 0.008).clamp(-2.5, 2.5);
                 (q, speed, m.title, m.cancel)
             }
             None => (if into { 0.0 } else { 1.0 }, 0.0, None, None),

@@ -414,8 +414,8 @@ impl App {
 
         if let Some(art) = &frame.hero {
             // The field fills the screen and fades as the page scrolls; the
-            // cards scroll over it. The version and the author's line fade
-            // and shrink away first, then the wordmark.
+            // cards scroll over it. The version fades and shrinks away
+            // first, then the wordmark.
             let glow = self.glow.as_ref().expect("the About page keeps its field");
             let fade = (1.0 - scroll / m.dp(ABOUT_FIELD_DP)).clamp(0.0, 1.0);
             let top = (widgets::bar_bottom(t) + m.dp(ABOUT_FIELD_DP)) / m.h as f32;
@@ -426,7 +426,6 @@ impl App {
             let range = m.dp(ABOUT_LOGO_DP) - widgets::bar_bottom(t);
             let v = (scroll / range).clamp(0.0, 1.0);
             art.version.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
-            art.author.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
             let l = ((scroll - range) / m.dp(ABOUT_LOGO_FADE_DP)).clamp(0.0, 1.0);
             glow::ink_wordmark(out, &field, &glow.look().ink, &art.wordmark, 1.0 - 0.1 * l, 1.0 - l, fade, dither);
         } else {
@@ -480,8 +479,13 @@ impl App {
             // the bar's words and marks were seen to flicker against. What
             // belongs above the page — the titles, the `<`, the bar itself —
             // is drawn after this.
-            let band = widgets::bar_bottom(t).ceil();
-            out.fill_rect(0.0, 0.0, out.w as f32, band, frame.bg);
+            // A page whose field stands in that band keeps it: nothing is
+            // drawn over the band there (no title, no folding bar), so
+            // washing the band out would leave the field's place blank.
+            if frame.caret.is_none() {
+                let band = widgets::bar_bottom(t).ceil();
+                out.fill_rect(0.0, 0.0, out.w as f32, band, frame.bg);
+            }
             if let Some(fold) = &frame.fold {
                 let (_, words) = self.search_words.as_ref().expect("a folding search bar's words are made with its page");
                 fold.draw(out, t, words, offset);
@@ -602,7 +606,12 @@ impl App {
         let t = self.theme();
         let m = t.m;
         let mut morph = self.morph.take().expect("composing it");
+        // A spring let go past its end, or turned back halfway, would lay
+        // the bar and the page beyond the two pages it moves between, and
+        // the screen shows the page colour where nothing of either falls.
+        // It is held to the ends it goes between.
         let (q, _) = morph.at(now);
+        let q = q.clamp(0.0, 1.0);
         let (field, _) = widgets::search_layout(&t);
         let home = Rect::new(m.margin, m.content_top - morph.scroll, m.w as f32 - m.margin * 2.0, m.search_h);
         let along = |a: f32, b: f32| a + (b - a) * q;
