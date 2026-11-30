@@ -25,24 +25,62 @@ pub fn wlan_fan(c: &mut Canvas, cx: f32, cy: f32, r: f32, level: u8, lit: Rgba, 
     let apex = cy + (r - dot) / 2.0;
     for (k, reach) in [0.42f32, 0.71, 1.0].into_iter().enumerate() {
         let color = if (k as u8) < level { lit } else { unlit };
-        // The arc as the band of a sector from the dot out: the same ring,
-        // the same quarter each side of straight up, cut square at its two
-        // ends as the stock fan's arcs are, and drawn by the primitive the
-        // status bar's own fan is drawn with.
-        let mid = r * reach - w / 2.0;
-        c.fill_sector(cx, apex, (mid - w / 2.0).max(0.0), mid + w / 2.0, FAN_HALF, color);
+        let outer = r * reach;
+        fan_band(c, cx, apex, outer - w, outer, color);
     }
-    // A probe while the shape this draws is chased on the panel: the dot
-    // goes red, so a picture of the list says at once whether it is this
-    // function that puts the icon there. Turn it back to `false` once the
-    // shape is settled.
-    let ink = if FAN_PROBE { Rgba::rgb(220, 30, 30) } else { lit };
-    c.fill_circle(cx, apex, dot, ink);
+    c.fill_circle(cx, apex, dot, lit);
 }
 
-/// Whether the fan's dot is drawn red, to tell this drawing from another
-/// that may put the same icon there.
-const FAN_PROBE: bool = true;
+/// The band of a ring from radius `r0` out to `r1` about the point
+/// (`cx`, `cy`), lying within the quarter either side of straight up and
+/// cut square where it passes that quarter's two edges. It is laid a row at
+/// a time, each row's two runs written straight into the pixels, as the
+/// cards', the rows' and the words' own runs are.
+fn fan_band(c: &mut Canvas, cx: f32, cy: f32, r0: f32, r1: f32, color: Rgba) {
+    let r0 = r0.max(0.0);
+    let mut y = (cy - r1).ceil();
+    while y <= cy.floor() {
+        let dy = (y + 0.5 - cy).abs();
+        if dy <= r1 {
+            let hi = (r1 * r1 - dy * dy).max(0.0).sqrt();
+            let lo = if dy < r0 { (r0 * r0 - dy * dy).max(0.0).sqrt() } else { 0.0 };
+            // The quarter ends where the run would be wider than it is high.
+            let (a, b) = (lo, hi.min(dy));
+            if b > a {
+                c.fill_rect(cx - b, y, b - a, 1.0, color);
+                c.fill_rect(cx + a, y, b - a, 1.0, color);
+            }
+        }
+        y += 1.0;
+    }
+}
+
+/// The top half of a ring `t` wide about the point (`cx`, `cy`), a row at a
+/// time, its two ends squared off at the ring's own width.
+fn half_ring(c: &mut Canvas, cx: f32, cy: f32, r: f32, t: f32, color: Rgba) {
+    let (r0, r1) = ((r - t / 2.0).max(0.0), r + t / 2.0);
+    let mut y = (cy - r1).ceil();
+    while y <= (cy + t / 2.0).floor() {
+        let dy = y + 0.5 - cy;
+        if dy <= 0.0 {
+            let (a, b) = if dy.abs() <= r1 {
+                let hi = (r1 * r1 - dy * dy).max(0.0).sqrt();
+                let lo = if dy.abs() < r0 { (r0 * r0 - dy * dy).max(0.0).sqrt() } else { 0.0 };
+                (lo, hi)
+            } else {
+                (0.0, 0.0)
+            };
+            if b > a {
+                c.fill_rect(cx - b, y, b - a, 1.0, color);
+                c.fill_rect(cx + a, y, b - a, 1.0, color);
+            }
+        } else if r1 > r0 {
+            c.fill_rect(cx - r1, y, r1 - r0, 1.0, color);
+            c.fill_rect(cx + r0, y, r1 - r0, 1.0, color);
+        }
+        y += 1.0;
+    }
+}
 
 /// A padlock `h` tall centred on `(cx, cy)`: its body, and the shackle
 /// over it.
@@ -52,7 +90,7 @@ pub fn padlock(c: &mut Canvas, cx: f32, cy: f32, h: f32, color: Rgba) {
     let shackle = 0.25 * h;
     let top = cy - h / 2.0;
     let body = top + h - bh;
-    c.stroke_arc(cx, top + shackle + sw / 2.0, shackle, -180f32.to_radians(), 180f32.to_radians(), sw, color);
+    half_ring(c, cx, top + shackle + sw / 2.0, shackle, sw, color);
     c.line(cx - shackle, top + shackle + sw / 2.0, cx - shackle, body, sw, color);
     c.line(cx + shackle, top + shackle + sw / 2.0, cx + shackle, body, sw, color);
     c.fill_round_rect(cx - bw / 2.0, body, bw, bh, 0.12 * h, color);
@@ -411,7 +449,7 @@ fn lock_mark(t: &Theme, open: bool, right: f32, cy: f32, ink: Rgba) -> (Canvas, 
     let white = Rgba::rgb(255, 255, 255);
     let mut shape = Canvas::new(cw, ch);
     shape.fill_convex(&smooth_rect(x, body, w, bh, m.dp(LOCK_BEND_DP)), white);
-    shape.stroke_arc(mid, crown, r, std::f32::consts::PI, std::f32::consts::PI, sw, white);
+    half_ring(&mut shape, mid, crown, r, sw, white);
     shape.line(mid - r, crown, mid - r, body + sw, sw, white);
     let foot = if open { crown + m.dp(LOCK_STUB_DP) } else { body + sw };
     shape.line(mid + r, crown, mid + r, foot, sw, white);
@@ -434,7 +472,6 @@ const FAN_POINT_DP: f32 = 6.06;
 const FAN_SLICE_DP: f32 = 3.81;
 const FAN_INNER_DP: (f32, f32) = (5.49, 7.83);
 const FAN_OUTER_DP: (f32, f32) = (9.51, 11.83);
-const FAN_HALF: f32 = std::f32::consts::FRAC_PI_4;
 const ARROW_UP_DP: (f32, f32) = (-5.46, -2.84);
 const ARROW_DOWN_DP: (f32, f32) = (-2.09, 0.58);
 const ARROW_HALF_DP: f32 = 1.83;
@@ -449,9 +486,9 @@ fn wlan_mark(c: &mut Canvas, t: &Theme, w: &WlanMark, right: f32, cy: f32, ink: 
     let ax = right - m.dp(ARROWS_IN_DP);
     let (fx, point) = (ax - m.dp(FAN_LEFT_OF_ARROWS_DP), cy + m.dp(FAN_POINT_DP));
     // The slice is lit whenever a network is joined.
-    c.fill_sector(fx, point, 0.0, m.dp(FAN_SLICE_DP), FAN_HALF, ink);
+    fan_band(c, fx, point, 0.0, m.dp(FAN_SLICE_DP), ink);
     for (arc, from) in [(FAN_INNER_DP, 2), (FAN_OUTER_DP, 3)] {
-        c.fill_sector(fx, point, m.dp(arc.0), m.dp(arc.1), FAN_HALF, if w.level >= from { ink } else { dim });
+        fan_band(c, fx, point, m.dp(arc.0), m.dp(arc.1), if w.level >= from { ink } else { dim });
     }
     let half = m.dp(ARROW_HALF_DP);
     let (tip, corner) = (m.dp(ARROW_ROUND_DP.0), m.dp(ARROW_ROUND_DP.1));
@@ -461,7 +498,7 @@ fn wlan_mark(c: &mut Canvas, t: &Theme, w: &WlanMark, right: f32, cy: f32, ink: 
     round_triangle(c, out, [tip, corner, corner], if w.sending { ink } else { dim });
     let into = [(ax, down), (ax - half, down_base), (ax + half, down_base)];
     round_triangle(c, into, [tip, corner, corner], if w.receiving { ink } else { dim });
-    fx - m.dp(FAN_OUTER_DP.1) * FAN_HALF.sin()
+    fx - m.dp(FAN_OUTER_DP.1) * std::f32::consts::FRAC_1_SQRT_2
 }
 
 /// A triangle with each corner rounded to its own radius in `radii`.
@@ -488,11 +525,14 @@ fn round_triangle(c: &mut Canvas, corners: [(f32, f32); 3], radii: [f32; 3], col
         let (sx, sy) = (a.0 + b.0, a.1 + b.1);
         let k = 2.0 * r / (sx * sx + sy * sy);
         let (ox, oy) = (v.0 - sx * k, v.1 - sy * k);
-        let (from, to) = (a.1.atan2(a.0), b.1.atan2(b.0));
-        let turn = (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+        // The corner's arc, from one edge's way out round to the other's:
+        // the way between them walked a quarter at a time and held to the
+        // corner's radius, so that no angle has to be measured.
         for s in 0..=4 {
-            let at = from + turn * s as f32 / 4.0;
-            outline.push((ox + r * at.cos(), oy + r * at.sin()));
+            let t = s as f32 / 4.0;
+            let (vx, vy) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            let len = vx.hypot(vy).max(1e-6);
+            outline.push((ox + r * vx / len, oy + r * vy / len));
         }
     }
     c.fill_convex(&outline, color);
@@ -2062,7 +2102,7 @@ pub fn outline_in(c: &mut Canvas, t: &Theme, icon: Outline, cx: f32, cy: f32, co
         Outline::Wifi => {
             let apex = cy + d(5.6);
             for r in [3.6f32, 6.8, 10.0] {
-                c.stroke_arc(cx, apex, d(r), -135f32.to_radians(), 90f32.to_radians(), sw, col);
+                fan_band(c, cx, apex, d(r) - sw / 2.0, d(r) + sw / 2.0, col);
             }
             c.fill_circle(cx, apex, d(1.25), col);
         }
@@ -2085,7 +2125,7 @@ pub fn outline_in(c: &mut Canvas, t: &Theme, icon: Outline, cx: f32, cy: f32, co
         Outline::Address => {
             let (ccy, r) = (cy - d(2.4), d(7.0));
             let (left, right) = (150f32.to_radians(), 30f32.to_radians());
-            c.stroke_arc(cx, ccy, r, left, 240f32.to_radians(), sw, col);
+            c.stroke_circle(cx, ccy, r, sw, col);
             c.line(cx + r * left.cos(), ccy + r * left.sin(), cx, cy + d(9.4), sw, col);
             c.line(cx + r * right.cos(), ccy + r * right.sin(), cx, cy + d(9.4), sw, col);
             c.stroke_circle(cx, ccy, d(2.4), sw, col);
