@@ -23,7 +23,6 @@ const fn partition(name: &'static str, place: Text, screen: Screen) -> Entry {
 
 const HOME: Text = ["主页", "主頁", "Home"];
 const INSTALL: Text = ["安装", "安裝", "Install"];
-const ADVANCED: Text = ["高级", "進階", "Advanced"];
 const SETTINGS: Text = ["设置", "設定", "Settings"];
 const MOUNT: Text = ["挂载", "掛載", "Mount"];
 
@@ -43,25 +42,24 @@ pub const ENTRIES: &[Entry] = &[
     entry(["恢复", "還原", "Restore"], HOME, Screen::Restore, &["huifu", "hf", "restore"]),
     entry(MOUNT, HOME, Screen::Mount, &["guazai", "gz", "mount", "umount"]),
     entry(["清除数据", "清除資料", "Wipe data"], HOME, Screen::Wipe, &["qingchushuju", "qcsj", "wipe", "format", "geshihua", "gsh"]),
-    entry(ADVANCED, HOME, Screen::Advanced, &["gaoji", "gj", "advanced"]),
-    entry(["文件管理", "檔案管理", "File manager"], ADVANCED, Screen::Files, &["wenjianguanli", "wjgl", "files", "file"]),
-    entry(["终端", "終端機", "Terminal"], ADVANCED, Screen::Terminal, &["zhongduan", "zd", "terminal", "shell"]),
+    entry(["文件管理", "檔案管理", "File manager"], HOME, Screen::Files, &["wenjianguanli", "wjgl", "files", "file"]),
+    entry(["终端", "終端機", "Terminal"], HOME, Screen::Terminal, &["zhongduan", "zd", "terminal", "shell"]),
     entry(
         ["修复 SELinux 上下文", "修復 SELinux 上下文", "Fix SELinux contexts"],
-        ADVANCED,
+        HOME,
         Screen::Relabel,
         &["xiufuselinuxshangxiawen", "xfsxw", "xiufu", "xf", "shangxiawen", "context", "restorecon", "label"],
     ),
     entry(
         ["文件系统", "檔案系統", "Filesystems"],
-        ADVANCED,
+        HOME,
         Screen::Filesystems,
         &["wenjianxitong", "wjxt", "genghuan", "gh", "fsck", "filesystem", "f2fs", "ext4"],
     ),
-    entry(["导出日志", "匯出記錄", "Export logs"], ADVANCED, Screen::Logs, &["daochurizhi", "dcrz", "rizhi", "rz", "logs", "dmesg"]),
+    entry(["导出日志", "匯出記錄", "Export logs"], HOME, Screen::Logs, &["daochurizhi", "dcrz", "rizhi", "rz", "logs", "dmesg"]),
     entry(
         ["系统更新", "系統更新", "System update"],
-        ADVANCED,
+        HOME,
         Screen::Update,
         &["xitonggengxin", "xtgx", "gengxin", "xiazai", "update", "ota"],
     ),

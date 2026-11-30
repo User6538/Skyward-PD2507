@@ -27,8 +27,17 @@ pub fn wlan_fan(c: &mut Canvas, cx: f32, cy: f32, r: f32, level: u8, lit: Rgba, 
         let color = if (k as u8) < level { lit } else { unlit };
         c.stroke_arc(cx, apex, r * reach - w / 2.0, -135f32.to_radians(), 90f32.to_radians(), w, color);
     }
-    c.fill_circle(cx, apex, dot, lit);
+    // A probe while the shape this draws is chased on the panel: the dot
+    // goes red, so a picture of the list says at once whether it is this
+    // function that puts the icon there. Turn it back to `false` once the
+    // shape is settled.
+    let ink = if FAN_PROBE { Rgba::rgb(220, 30, 30) } else { lit };
+    c.fill_circle(cx, apex, dot, ink);
 }
+
+/// Whether the fan's dot is drawn red, to tell this drawing from another
+/// that may put the same icon there.
+const FAN_PROBE: bool = true;
 
 /// A padlock `h` tall centred on `(cx, cy)`: its body, and the shackle
 /// over it.
@@ -2211,14 +2220,6 @@ pub fn wordmark(t: &Theme, f: &Fonts, text: &str, cap_top: f32, px: f32) -> Spri
 /// The version line centred under the About wordmark.
 pub fn version_line(t: &Theme, f: &Fonts, text: &str) -> Sprite {
     hero_line(t, f, text, 0.0)
-}
-
-/// How far below the version, in dp, the author's line stands.
-const AUTHOR_BELOW_DP: f32 = 19.0;
-
-/// Who made the recovery, a line under the version in its type.
-pub fn author_line(t: &Theme, f: &Fonts, text: &str) -> Sprite {
-    hero_line(t, f, text, t.m.dp(AUTHOR_BELOW_DP))
 }
 
 /// A line centred under the About wordmark in the version's type, `below`

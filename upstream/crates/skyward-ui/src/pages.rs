@@ -296,16 +296,34 @@ pub fn home(cx: &Ctx) -> Frame {
         Action::Open(Screen::Decrypt),
     ]));
     y = tools.bottom + t.m.card_gap;
+    // What the advanced page used to hold stands here instead, so that no
+    // page has to be opened to reach the files, the terminal, the labels,
+    // the filesystems, the log and the update.
+    let more = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.pick(FILES)).icon(BLUE, Icon::Folder),
+        Row::new(l.pick(TERMINAL)).icon(SLATE, Icon::Terminal),
+        Row::new(l.pick(RELABEL)).icon(PURPLE, Icon::Shield),
+        Row::new(l.pick(FILESYSTEMS)).icon(RED, Icon::Mount),
+        Row::new(l.pick(LOGS)).icon(ORANGE, Icon::Log),
+        Row::new(l.pick(UPDATE)).icon(GREEN, Icon::Layers),
+    ]);
+    out.extend(hits(&more.rows, &[
+        Action::Open(Screen::Files),
+        Action::Open(Screen::Terminal),
+        Action::Open(Screen::Relabel),
+        Action::Open(Screen::Filesystems),
+        Action::Open(Screen::Logs),
+        Action::Open(Screen::Update),
+    ]));
+    y = more.bottom + t.m.card_gap;
     let target = l.pick(REBOOT_TARGETS[cx.state.reboot].0);
     let system = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(["清除数据", "清除資料", "Wipe data"])).icon(RED, Icon::Wipe),
-        Row::new(l.pick(ADVANCED)).icon(SLATE, Icon::More),
         Row::new(l.pick(SETTINGS)).icon(SLATE, Icon::Gear),
         Row::new(l.pick(REBOOT)).icon(ORANGE, Icon::Power).trail(Trail::Value(target)),
     ]);
     out.extend(hits(&system.rows, &[
         Action::Open(Screen::Wipe),
-        Action::Open(Screen::Advanced),
         Action::Open(Screen::Settings),
         Action::Open(Screen::Reboot),
     ]));
@@ -472,13 +490,10 @@ pub fn mount(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, bottom), out, l.pick(["挂载", "掛載", "Mount"]), top)
 }
 
-/// Who made the recovery, as the About page names them under its version.
-const AUTHOR: &str = "© 2026 Kirk Lin & TNTHe、Moecho";
-
-/// About this device, modelled on the stock「我的设备」: the wordmark, the
-/// version and its author over a moving colour field, and the summary,
-/// hardware and link cards scrolling over it. Only the cards are drawn
-/// here; the canvas is clear wherever the field shows.
+/// About this device, modelled on the stock「我的设备」: the wordmark and the
+/// version over a moving colour field, and the summary, hardware and link
+/// cards scrolling over it. Only the cards are drawn here; the canvas is
+/// clear wherever the field shows.
 pub fn about(cx: &Ctx) -> Frame {
     let (t, f) = (cx.t, cx.f);
     let m = &t.m;
@@ -491,7 +506,6 @@ pub fn about(cx: &Ctx) -> Frame {
     let art = HeroArt {
         wordmark: widgets::wordmark(t, f, "Skyward", m.dp(233.7), m.dp(37.8)),
         version: widgets::version_line(t, f, VERSION),
-        author: widgets::author_line(t, f, AUTHOR),
         runs: canvas.runs(),
     };
     Frame { header: false, hero: Some(art), ..Frame::new(t, canvas, out, cx.state.lang.pick(ABOUT), summary_top) }
