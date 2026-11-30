@@ -217,6 +217,13 @@ pub struct Field {
 /// Sample the field over a `w`×`h` screen every `cell` pixels. `top` is the
 /// height, as a fraction of the screen, of the band at the top the discs
 /// are placed in; `fade` lets the page colour `bg` through.
+/// A field of one colour throughout: the page's own, where no field moves
+/// over it.
+pub fn plain(bg: Rgba, w: usize, h: usize, cell: usize) -> Field {
+    let (cols, rows) = (w / cell + 2, h / cell + 2);
+    Field { cell, cols, rows, rgb: vec![[bg.r as f32, bg.g as f32, bg.b as f32]; cols * rows] }
+}
+
 pub fn sample(clock: &GlowClock, w: usize, h: usize, cell: usize, top: f32, bg: Rgba, fade: f32) -> Field {
     let g = clock.look();
     let t = clock.time();
