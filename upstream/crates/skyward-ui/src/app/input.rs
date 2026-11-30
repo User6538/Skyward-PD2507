@@ -106,21 +106,20 @@ impl App {
                         .map(|h| (h.action, h.rect))
                 };
                 let action = hit.map(|h| h.0);
-                eprintln!(
-                    "press at {x:.0},{y:.0} + scroll {:.0} -> {:?} (a frame: {})",
-                    scroll,
-                    action,
-                    self.frame.is_some()
-                );
-                if let Some(fr) = self.frame.as_ref() {
-                    // Where this page thinks its buttons are, so that a press
-                    // that hit nothing can be compared with what is drawn.
-                    let rects: Vec<_> = fr
-                        .hits
-                        .iter()
-                        .map(|h| (h.action.clone(), h.rect.y as i32, h.rect.h as i32))
-                        .collect();
-                    eprintln!("  its hits: {rects:?}");
+                // Where a press landed and what the page thinks its buttons
+                // are, where the log is being read: a page's hits number in
+                // the hundreds, and writing them out on every press is work
+                // the panel waits for.
+                if cfg!(debug_assertions) {
+                    eprintln!("press at {x:.0},{y:.0} + scroll {scroll:.0} -> {action:?}");
+                    if let Some(fr) = self.frame.as_ref() {
+                        let rects: Vec<_> = fr
+                            .hits
+                            .iter()
+                            .map(|h| (h.action.clone(), h.rect.y as i32, h.rect.h as i32))
+                            .collect();
+                        eprintln!("  its hits: {rects:?}");
+                    }
                 }
                 // A row of the page darkens behind its words a moment after
                 // the finger lands on it, if the finger stays.

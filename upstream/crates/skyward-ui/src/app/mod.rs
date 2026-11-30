@@ -665,6 +665,11 @@ const MORPH_CANCEL_BLUR_DP: f32 = 8.0;
 /// When what the search page shows under its field comes in after the move
 /// starts, and how long it takes, in ms.
 const MORPH_BODY_MS: (u64, u64) = (380, 120);
+/// How long a move of the search bar is given before it counts as one that
+/// will not come to rest: the spring it runs on settles well inside this,
+/// and a move still on screen past it would hold the panel between two
+/// pages, taking no finger.
+const MORPH_GIVE_UP_MS: u64 = 1200;
 /// A row a finger lands on starts darkening this long after, as the stock
 /// settings' rows do; a finger moving on before then scrolls the page, and
 /// the row never shows pressed.

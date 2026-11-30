@@ -231,7 +231,10 @@ impl App {
             }
         };
         if let Some(m) = &self.morph {
-            if !m.at(now).1 {
+            // A move whose spring has not come to rest well past the time it
+            // takes is one that cannot: it is given up, and the page it was
+            // going to is drawn, rather than the screen held between them.
+            if !m.at(now).1 && now.saturating_sub(m.start) < MORPH_GIVE_UP_MS {
                 return self.compose_morph(out, f, info, clock, now, caret_on);
             }
             self.morph = None;
@@ -674,6 +677,10 @@ impl App {
         self.glide = None;
         self.pull = 0.0;
         self.seek = None;
+        // A finger's work on the page that just went: a drag left half done
+        // would hold the page now shown, and a slider or a pattern one would
+        // take the next finger for the last.
+        self.drag = Drag::Idle;
         self.adjusting = false;
         self.titles = None;
         self.glow = None;
