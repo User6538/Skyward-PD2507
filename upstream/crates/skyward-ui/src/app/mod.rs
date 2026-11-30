@@ -1460,16 +1460,6 @@ impl App {
                 self.cue = None;
             }
         }
-        if self.screen() == Screen::About {
-            let look = self.theme().hero.glow;
-            match &mut self.glow {
-                Some(g) if std::ptr::eq(g.look(), look) => g.advance(now),
-                _ => self.glow = Some(GlowClock::new(look, now)),
-            }
-            if self.glowing() {
-                self.dirty = true;
-            }
-        }
         self.follow_scroll(now);
         fx
     }

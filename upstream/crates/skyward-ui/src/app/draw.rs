@@ -416,21 +416,19 @@ impl App {
         };
 
         if let Some(art) = &frame.hero {
-            // The field fills the screen and fades as the page scrolls; the
-            // cards scroll over it. The version fades and shrinks away
-            // first, then the wordmark.
-            let glow = self.glow.as_ref().expect("the About page keeps its field");
-            let fade = (1.0 - scroll / m.dp(ABOUT_FIELD_DP)).clamp(0.0, 1.0);
-            let top = (widgets::bar_bottom(t) + m.dp(ABOUT_FIELD_DP)) / m.h as f32;
-            let field = glow::sample(glow, out.w as usize, out.h as usize, FIELD_CELL, top, t.pal.bg, fade);
+            // The page's own colour, with no field moving over it: the cards
+            // are laid over that colour as the page holds them, and the
+            // version and the wordmark stand in the text's ink, the version
+            // fading and shrinking away first.
+            let field = glow::plain(t.pal.bg, out.w as usize, out.h as usize, FIELD_CELL);
             let dither = self.dither.get_or_insert_with(|| glow::Dither::new(out.w as usize, out.h as usize));
-            glow::paint(out, &field, fade, &glow::Layer { canvas: &frame.canvas, runs: &art.runs, offset: offset as isize }, dither);
+            glow::paint(out, &field, 1.0, &glow::Layer { canvas: &frame.canvas, runs: &art.runs, offset: offset as isize }, dither);
             press_row(out);
             let range = m.dp(ABOUT_LOGO_DP) - widgets::bar_bottom(t);
             let v = (scroll / range).clamp(0.0, 1.0);
-            art.version.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
+            art.version.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.pal.subtitle, 1.0 - v);
             let l = ((scroll - range) / m.dp(ABOUT_LOGO_FADE_DP)).clamp(0.0, 1.0);
-            glow::ink_wordmark(out, &field, &glow.look().ink, &art.wordmark, 1.0 - 0.1 * l, 1.0 - l, fade, dither);
+            art.wordmark.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * l, t.pal.text, 1.0 - l);
         } else {
             // The page rows on screen above a long list's rows, those rows,
             // and the page colour past the ends; every pixel is written
