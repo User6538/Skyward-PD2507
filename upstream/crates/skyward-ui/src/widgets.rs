@@ -25,7 +25,12 @@ pub fn wlan_fan(c: &mut Canvas, cx: f32, cy: f32, r: f32, level: u8, lit: Rgba, 
     let apex = cy + (r - dot) / 2.0;
     for (k, reach) in [0.42f32, 0.71, 1.0].into_iter().enumerate() {
         let color = if (k as u8) < level { lit } else { unlit };
-        c.stroke_arc(cx, apex, r * reach - w / 2.0, -135f32.to_radians(), 90f32.to_radians(), w, color);
+        // The arc as the band of a sector from the dot out: the same ring,
+        // the same quarter each side of straight up, cut square at its two
+        // ends as the stock fan's arcs are, and drawn by the primitive the
+        // status bar's own fan is drawn with.
+        let mid = r * reach - w / 2.0;
+        c.fill_sector(cx, apex, (mid - w / 2.0).max(0.0), mid + w / 2.0, FAN_HALF, color);
     }
     // A probe while the shape this draws is chased on the panel: the dot
     // goes red, so a picture of the list says at once whether it is this
