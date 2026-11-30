@@ -179,13 +179,12 @@ impl Fold {
     }
 }
 
-/// What the About page lays over its field: the wordmark, the version and
-/// who made the recovery, which stay put while the cards scroll, and the
-/// cards' coverage row by row.
+/// What the About page lays over its field: the wordmark and the version,
+/// which stay put while the cards scroll, and the cards' coverage row by
+/// row.
 pub struct HeroArt {
     pub wordmark: Sprite,
     pub version: Sprite,
-    pub author: Sprite,
     pub runs: Vec<Vec<Run>>,
 }
 
