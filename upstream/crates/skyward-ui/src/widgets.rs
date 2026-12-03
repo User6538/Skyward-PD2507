@@ -485,20 +485,35 @@ fn wlan_mark(c: &mut Canvas, t: &Theme, w: &WlanMark, right: f32, cy: f32, ink: 
     let dim = t.pal.battery.empty;
     let ax = right - m.dp(ARROWS_IN_DP);
     let (fx, point) = (ax - m.dp(FAN_LEFT_OF_ARROWS_DP), cy + m.dp(FAN_POINT_DP));
-    // The slice is lit whenever a network is joined.
-    fan_band(c, fx, point, 0.0, m.dp(FAN_SLICE_DP), ink);
-    for (arc, from) in [(FAN_INNER_DP, 2), (FAN_OUTER_DP, 3)] {
-        fan_band(c, fx, point, m.dp(arc.0), m.dp(arc.1), if w.level >= from { ink } else { dim });
-    }
+    // Where the mark as a whole starts, which the marks left of it are
+    // placed from.
+    let left = fx - m.dp(FAN_OUTER_DP.1) * std::f32::consts::FRAC_1_SQRT_2;
     let half = m.dp(ARROW_HALF_DP);
+    let reach = m.dp(FAN_OUTER_DP.1);
+    // The marks go into a canvas of their own and are laid where they stand:
+    // a fill that runs past the shape it was given ends at that canvas's
+    // edge, and no further down the screen.
+    let (x0, y0) = (fx - reach, point - reach);
+    let (x1, y1) = (ax + half, point + m.dp(ARROW_DOWN_DP.1) + half);
+    let (ox, oy) = (x0.floor() as i32, y0.floor() as i32);
+    let cw = (x1.ceil() as i32 - ox + 2).max(1) as u32;
+    let ch = (y1.ceil() as i32 - oy + 2).max(1) as u32;
+    let mut art = Canvas::new(cw, ch);
+    let (fx, point, ax) = (fx - ox as f32, point - oy as f32, ax - ox as f32);
+    // The slice is lit whenever a network is joined.
+    fan_band(&mut art, fx, point, 0.0, m.dp(FAN_SLICE_DP), ink);
+    for (arc, from) in [(FAN_INNER_DP, 2), (FAN_OUTER_DP, 3)] {
+        fan_band(&mut art, fx, point, m.dp(arc.0), m.dp(arc.1), if w.level >= from { ink } else { dim });
+    }
     let (tip, corner) = (m.dp(ARROW_ROUND_DP.0), m.dp(ARROW_ROUND_DP.1));
     let (up, up_base) = (point + m.dp(ARROW_UP_DP.0), point + m.dp(ARROW_UP_DP.1));
     let (down_base, down) = (point + m.dp(ARROW_DOWN_DP.0), point + m.dp(ARROW_DOWN_DP.1));
     let out = [(ax, up), (ax + half, up_base), (ax - half, up_base)];
-    round_triangle(c, out, [tip, corner, corner], if w.sending { ink } else { dim });
+    round_triangle(&mut art, out, [tip, corner, corner], if w.sending { ink } else { dim });
     let into = [(ax, down), (ax - half, down_base), (ax + half, down_base)];
-    round_triangle(c, into, [tip, corner, corner], if w.receiving { ink } else { dim });
-    fx - m.dp(FAN_OUTER_DP.1) * std::f32::consts::FRAC_1_SQRT_2
+    round_triangle(&mut art, into, [tip, corner, corner], if w.receiving { ink } else { dim });
+    c.lay(&art, ox, oy, 1.0);
+    left
 }
 
 /// A triangle with each corner rounded to its own radius in `radii`.
@@ -544,6 +559,18 @@ fn round_triangle(c: &mut Canvas, corners: [(f32, f32); 3], radii: [f32; 3], col
             let (u, w) = (u * u, 2.0 * u * w);
             outline.push((u * t1.0 + w * v.0 + z * t2.0, u * t1.1 + w * v.1 + z * t2.1));
         }
+    }
+    // The walk keeps to the triangle: a corner whose circle came out anywhere
+    // but on its corner would take the fill out with it, and an arrow is
+    // small enough that a stray run of it is seen on the screen below.
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (x, y) in corners {
+        (min_x, min_y, max_x, max_y) = (min_x.min(x), min_y.min(y), max_x.max(x), max_y.max(y));
+    }
+    let room = radii.iter().fold(0.0f32, |r, &v| r.max(v)).max(1.0);
+    for p in &mut outline {
+        p.0 = p.0.clamp(min_x - room, max_x + room);
+        p.1 = p.1.clamp(min_y - room, max_y + room);
     }
     c.fill_convex(&outline, color);
 }
