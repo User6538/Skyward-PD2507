@@ -3,6 +3,7 @@
 
 use crate::dhcp::Lease;
 use crate::reach::Reach;
+use crate::saved::SavedNetwork;
 use crate::supplicant::{Bss, Event, Security};
 use std::net::Ipv4Addr;
 
@@ -10,6 +11,12 @@ use std::net::Ipv4Addr;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wlan {
     pub power: Power,
+    /// Whether a network gone into before, and kept, is joined by itself
+    /// once it is in range.
+    pub auto: bool,
+    /// The networks gone into before and kept, the one gone into last
+    /// first, which the page lists to forget one of them.
+    pub saved: Vec<SavedNetwork>,
     /// The networks in range, strongest first, each once however many
     /// access points it has; one that does not say its name is left out.
     pub networks: Vec<Network>,

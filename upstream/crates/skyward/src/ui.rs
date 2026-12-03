@@ -2773,10 +2773,12 @@ impl Pages<'_> {
                 self.scanned_at = Instant::now();
                 wlan_worker(&self.wlan)?.send(wlan::Command::Scan);
             }
+            Effect::WlanAuto(on) => wlan_worker(&self.wlan)?.send(wlan::Command::Auto(on)),
             Effect::JoinWlan { ssid, name, security, password } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Join { ssid, name, security, password: password.0 })
             }
             Effect::LeaveWlan => wlan_worker(&self.wlan)?.send(wlan::Command::Leave),
+            Effect::ForgetWlan(ssid) => wlan_worker(&self.wlan)?.send(wlan::Command::Forget(ssid)),
             Effect::CheckUpdate => self.check_update()?,
             Effect::Download(release) => self.download(release, now)?,
             Effect::StopDownload => self.downloader.as_ref().context("there is no download to stop")?.stop(),

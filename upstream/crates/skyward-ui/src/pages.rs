@@ -2863,6 +2863,13 @@ pub fn wlan(cx: &Ctx) -> Frame {
     let switch = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(WLAN)).trail(Trail::Switch(on))]);
     out.extend(hits(&switch.rows, &[Action::Toggle(Switch::Wlan)]));
     let mut y = switch.bottom;
+    // The automatic joining, shown while the WLAN is being brought up or is
+    // on: a switch and what it does.
+    if on {
+        let auto = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(WLAN_AUTO)).trail(Trail::Switch(w.auto))]);
+        out.extend(hits(&auto.rows, &[Action::Toggle(Switch::WlanAuto)]));
+        y = widgets::footnote(&mut c, t, f, auto.bottom, l.pick(WLAN_AUTO_NOTE));
+    }
     match &w.power {
         Power::Off => {
             let note = l.pick([
@@ -2900,6 +2907,20 @@ pub fn wlan(cx: &Ctx) -> Frame {
                 {
                     y = widgets::footnote(&mut c, t, f, y, &note);
                 }
+            }
+            // The networks gone into before: joined by themselves while that
+            // is on, and forgotten by touching their row.
+            if !w.saved.is_empty() {
+                let head = widgets::section_first(&mut c, t, f, y, l.pick(SAVED_NETWORKS));
+                let rows: Vec<Row> = w
+                    .saved
+                    .iter()
+                    .map(|kept| Row::new(&kept.name).subtitle(fmt::security(l, kept.security)).trail(Trail::Text(l.pick(FORGET))))
+                    .collect();
+                let list = widgets::list(&mut c, t, f, head, &rows);
+                let picks: Vec<Action> = (0..w.saved.len()).map(Action::ForgetSaved).collect();
+                out.extend(hits(&list.rows, &picks));
+                y = list.bottom;
             }
             let others: Vec<(usize, &Network)> =
                 w.networks.iter().enumerate().filter(|(_, n)| w.joined.as_ref().is_none_or(|j| j.ssid != n.ssid)).collect();
@@ -2941,6 +2962,14 @@ pub fn wlan(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, y), out, l.pick(WLAN), top)
 }
 
+const WLAN_AUTO: Text = ["WiFi 自动连接", "Wi-Fi 自動連線", "Auto-connect"];
+const WLAN_AUTO_NOTE: Text = [
+    "连接过的网络在网络范围内时自动连接。",
+    "連線過的網路在訊號範圍內時自動連線。",
+    "A network joined before is joined again once it is in range.",
+];
+const SAVED_NETWORKS: Text = ["已保存的网络", "已儲存的網路", "Saved networks"];
+const FORGET: Text = ["删除", "刪除", "Remove"];
 const ADD_NETWORK: Text = ["添加网络", "新增網路", "Add network"];
 const SHOW_PASSWORD: Text = ["显示密码", "顯示密碼", "Show password"];
 const CONNECT_KEY: Text = ["连接", "連線", "Connect"];

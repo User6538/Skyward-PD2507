@@ -9,6 +9,7 @@ use skyward_net::dhcp::{self, Kept, Lease};
 use skyward_net::http::Servers;
 use skyward_net::iface;
 use skyward_net::reach::{self, Reach};
+use skyward_net::saved::{Saved, SavedNetwork};
 use skyward_net::supplicant::{self, Bss, Control, Event as Told, Security};
 use skyward_net::wlan::{self, Joined, Link, Next, Power, Stage, Traffic, Wlan};
 use skyward_sys::worker::{self, Teller};
@@ -79,15 +80,21 @@ const READY_WAIT: Duration = Duration::from_secs(8);
 /// How long wlan_assistant may take to be started.
 const NVRAM_WAIT: Duration = Duration::from_secs(5);
 
-/// How long the driver is left alone after wlan_assistant starts, so the
-/// NVRAM it writes over the WMT device is in before the chip comes up.
+/// The longest the driver is left alone after wlan_assistant starts, so the
+/// NVRAM it writes over the WMT device is in before the chip comes up. It is
+/// not slept through: the property the write answers with ends the wait as
+/// soon as it comes.
 const NVRAM_SETTLE: Duration = Duration::from_millis(1500);
+
+/// How often a wait for the chip to be up looks again.
+const POLL_SETTLE: Duration = Duration::from_millis(20);
 
 /// How long a power-on write may keep failing before the WLAN is given up on.
 const POWER_WAIT: Duration = Duration::from_secs(10);
 
-/// How long the chip is left to boot its firmware once given power, before
-/// a supplicant is asked to open an interface it cannot use yet.
+/// The longest the chip is left to boot its firmware once given power, before
+/// a supplicant is asked to open an interface it cannot use yet. The
+/// interface showing is that firmware loaded, and ends the wait sooner.
 const POWER_SETTLE: Duration = Duration::from_millis(800);
 
 /// What the screen asks of the WLAN.
@@ -97,6 +104,12 @@ pub enum Command {
     Scan,
     Join { ssid: Vec<u8>, name: String, security: Security, password: String },
     Leave,
+    /// Join a network gone into before by itself once it is in range, or
+    /// stop doing so.
+    Auto(bool),
+    /// Forget the network with these bytes, kept from before: it is not
+    /// joined by itself again, and its password is not kept.
+    Forget(Vec<u8>),
 }
 
 /// What comes to the thread: a command, how asking for an address went,
@@ -138,7 +151,11 @@ impl Worker {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), running: None, back, tell };
+            // The networks gone into before are read once, here, where the
+            // thread starts, and kept with whether one is joined by itself.
+            let saved = crate::saved::read();
+            let state = Wlan { auto: saved.auto, saved: saved.networks.clone(), ..Wlan::default() };
+            let mut s = Station { cfg, modules, libraries, servers, state, saved, declined: None, pending: None, running: None, back, tell };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -231,6 +248,16 @@ struct Station {
     libraries: Option<PathBuf>,
     servers: Servers,
     state: Wlan,
+    /// The networks gone into before, kept as they are on /metadata, and
+    /// whether one of them is joined by itself.
+    saved: Saved,
+    /// The network left by hand, which is not joined by itself again until
+    /// the WLAN goes off or it is joined by hand.
+    declined: Option<Vec<u8>>,
+    /// The network being joined and its password, kept until the network
+    /// gives an address: only then is the password one that went through,
+    /// and the network one to keep.
+    pending: Option<SavedNetwork>,
     running: Option<Running>,
     /// What a thread asking for an address, or looking how far the
     /// network reaches, answers to: the thread's own inbox.
@@ -291,6 +318,14 @@ impl Station {
             }
             Command::Join { ssid, name, security, password } => {
                 self.unaddress();
+                // A network gone into by hand is the one to join again,
+                // even one left before.
+                if self.declined.as_ref() == Some(&ssid) {
+                    self.declined = None;
+                }
+                // What is joined is kept only once the network gives an
+                // address, so a password turned down is not kept.
+                self.pending = Some(SavedNetwork::joined(ssid.clone(), name.clone(), security, &password));
                 let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
                 if let Err(e) = self.join(&joined, &password) {
                     let _ = skyward_sys::kmsg(&format!("joining {} failed: {e:#}", joined.name));
@@ -305,9 +340,65 @@ impl Station {
                 {
                     self.lost(e);
                 }
+                // A network left by hand is not joined by itself at once.
+                self.declined = self.state.joined.as_ref().map(|j| j.ssid.clone());
                 self.state.joined = None;
+                self.pending = None;
+            }
+            // Whether a network kept is joined by itself, kept where the
+            // networks are.
+            Command::Auto(on) => {
+                self.state.auto = on;
+                self.saved.auto = on;
+                if let Err(e) = crate::saved::write(&self.saved) {
+                    let _ = skyward_sys::kmsg(&format!("the networks kept were not written: {e:#}"));
+                }
+                if on {
+                    self.join_kept();
+                }
+            }
+            // A network kept from before is forgotten: it stops being joined
+            // by itself, and its password goes with it.
+            Command::Forget(ssid) => {
+                if !self.saved.forget(&ssid) {
+                    return;
+                }
+                if let Err(e) = crate::saved::write(&self.saved) {
+                    let _ = skyward_sys::kmsg(&format!("the networks kept were not written: {e:#}"));
+                }
+                self.hold_saved();
+                // One forgotten while it is joined is left too: what the page
+                // lists as kept and what it shows as joined say the same.
+                if self.state.joined.as_ref().is_some_and(|j| j.ssid == ssid) {
+                    self.command(Command::Leave);
+                }
             }
         }
+    }
+
+    /// Show the networks kept as they are now.
+    fn hold_saved(&mut self) {
+        self.state.saved = self.saved.networks.clone();
+    }
+
+    /// Join the network kept from before that is in range, as joining them by
+    /// itself is on and none is joined: the strongest of them, which is the
+    /// one the scan lists first.
+    fn join_kept(&mut self) {
+        if !self.state.auto || self.state.joined.is_some() || self.running.is_none() {
+            return;
+        }
+        let found = self
+            .state
+            .networks
+            .iter()
+            .find(|n| self.saved.get(&n.ssid).is_some() && self.declined.as_ref() != Some(&n.ssid))
+            .cloned();
+        let Some(found) = found else { return };
+        let Some(kept) = self.saved.get(&found.ssid) else { return };
+        let (ssid, name, security, password) = (found.ssid.clone(), kept.name.clone(), kept.security, kept.password.clone());
+        let _ = skyward_sys::kmsg(&format!("{name} is joined by itself, as it was gone into before"));
+        self.command(Command::Join { ssid, name, security, password });
     }
 
     fn on(&mut self) {
@@ -381,7 +472,11 @@ impl Station {
         {
             let _ = skyward_sys::kmsg(&format!("{e:#}"));
         }
-        self.state = Wlan::default();
+        // The networks kept, and whether one is joined by itself, outlive
+        // the WLAN going off; a network left by hand is one to join again.
+        self.state = Wlan { auto: self.saved.auto, saved: self.saved.networks.clone(), ..Wlan::default() };
+        self.declined = None;
+        self.pending = None;
     }
 
     /// The supplicant no longer answers: the WLAN is off, and why is said.
@@ -438,6 +533,8 @@ impl Station {
         }
         self.state.networks = wlan::networks(&found);
         r.found = found;
+        // A scan is where a network kept from before may show itself.
+        self.join_kept();
         Ok(())
     }
 
@@ -537,10 +634,26 @@ impl Station {
         if let Some(j) = &mut self.state.joined {
             j.stage = Stage::Connected(link);
         }
+        // The password went through: the network is one to keep.
+        self.remember_joined();
         if let Some(dns) = look {
             self.probe(dns);
         }
         self.poll_link();
+    }
+
+    /// Keep the network joined, now that it has an address, with the password
+    /// it was joined with: one turned down never gets this far.
+    fn remember_joined(&mut self) {
+        let Some(pending) = self.pending.take() else { return };
+        if self.state.joined.as_ref().is_none_or(|j| j.ssid != pending.ssid) {
+            return;
+        }
+        self.saved.keep(pending);
+        if let Err(e) = crate::saved::write(&self.saved) {
+            let _ = skyward_sys::kmsg(&format!("the networks kept were not written: {e:#}"));
+        }
+        self.hold_saved();
     }
 
     /// Look how far the network joined reaches, on a thread of its own, the
@@ -704,13 +817,23 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         // wlan_assistant is started by that same ready trigger and writes the
         // NVRAM over this device; powering on first boots the chip without
         // it, which is why the old single setprop looked like it did nothing.
-        thread::sleep(NVRAM_SETTLE);
+        // The write is done when the property it answers with says so, which
+        // is sooner than the settle in most boots; the settle stays as the
+        // longest this waits, for a build whose property never comes.
+        let until = Instant::now() + NVRAM_SETTLE;
+        while Instant::now() < until && !nvram_written() {
+            thread::sleep(POLL_SETTLE);
+        }
         power_on()?;
         skyward_sys::kmsg("the chip took the power on")?;
         // The write only asks the driver to power it; its firmware loads
         // after that, and a supplicant started in the middle of it fails on
-        // an interface that is not there yet.
-        thread::sleep(POWER_SETTLE);
+        // an interface that is not there yet. The interface turning up is the
+        // firmware loaded, so it is waited for, with the settle as the cap.
+        let until = Instant::now() + POWER_SETTLE;
+        while Instant::now() < until && !net.exists() {
+            thread::sleep(POLL_SETTLE);
+        }
     }
     if !net.exists() {
         for w in &cfg.writes {
@@ -723,6 +846,15 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         }
     }
     iface::set_up(&cfg.interface, true)
+}
+
+/// Whether wlan_assistant has written the phone's NVRAM into the chip, which
+/// it answers with a property of its own: either name a stock build of this
+/// chain uses, the one wlan_assistant sets or the one the service wrapper
+/// does before it starts it.
+fn nvram_written() -> bool {
+    skyward_sys::prop("vendor.mtk.nvram.ready").as_deref() == Some("1")
+        || skyward_sys::prop("vendor.service.wifi_nvram").is_some_and(|v| v.starts_with("Ready"))
 }
 
 /// Wait until the WMT device the chip's power is switched through is there

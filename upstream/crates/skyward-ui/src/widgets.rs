@@ -508,7 +508,7 @@ fn round_triangle(c: &mut Canvas, corners: [(f32, f32); 3], radii: [f32; 3], col
     // middle.
     let outward = |p: (f32, f32), q: (f32, f32)| {
         let (ex, ey) = (q.0 - p.0, q.1 - p.1);
-        let len = ex.hypot(ey);
+        let len = ex.hypot(ey).max(1e-6);
         let n = (ey / len, -ex / len);
         let mid = ((p.0 + q.0) / 2.0 - centre.0, (p.1 + q.1) / 2.0 - centre.1);
         if n.0 * mid.0 + n.1 * mid.1 < 0.0 {
@@ -521,18 +521,28 @@ fn round_triangle(c: &mut Canvas, corners: [(f32, f32); 3], radii: [f32; 3], col
     for (i, r) in radii.into_iter().enumerate() {
         let (p, v, q) = (corners[(i + 2) % 3], corners[i], corners[(i + 1) % 3]);
         let (a, b) = (outward(p, v), outward(v, q));
-        // The corner's circle sits `r` in from both its edges.
+        // The corner's circle sits `r` in from both its edges. A corner with
+        // no width to round has no circle to sit on, and stands sharp.
         let (sx, sy) = (a.0 + b.0, a.1 + b.1);
-        let k = 2.0 * r / (sx * sx + sy * sy);
+        let den = sx * sx + sy * sy;
+        if den < 1.0e-3 || r <= 0.0 {
+            outline.push(v);
+            outline.push(v);
+            continue;
+        }
+        let k = 2.0 * r / den;
         let (ox, oy) = (v.0 - sx * k, v.1 - sy * k);
-        // The corner's arc, from one edge's way out round to the other's:
-        // the way between them walked a quarter at a time and held to the
-        // corner's radius, so that no angle has to be measured.
+        let (t1, t2) = ((ox + r * a.0, oy + r * a.1), (ox + r * b.0, oy + r * b.1));
+        // The rounding runs from where it meets one edge to where it meets
+        // the other, along the curve those two points and the corner itself
+        // make: that curve keeps to the corner whatever its angle, which a
+        // walk held to the radius did not once the two edges came near
+        // opposite.
         for s in 0..=4 {
             let t = s as f32 / 4.0;
-            let (vx, vy) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-            let len = vx.hypot(vy).max(1e-6);
-            outline.push((ox + r * vx / len, oy + r * vy / len));
+            let ((u, w), z) = ((1.0 - t, t), t * t);
+            let (u, w) = (u * u, 2.0 * u * w);
+            outline.push((u * t1.0 + w * v.0 + z * t2.0, u * t1.1 + w * v.1 + z * t2.1));
         }
     }
     c.fill_convex(&outline, color);

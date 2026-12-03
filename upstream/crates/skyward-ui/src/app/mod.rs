@@ -353,12 +353,15 @@ pub enum Action {
     /// The network chosen: its password again once refused, its details
     /// otherwise.
     OpenJoined,
-    /// Leave the network joined, and forget it.
+/// Leave the network joined.
     LeaveNetwork,
     /// Look for the networks in range again.
     Rescan,
     /// Open the page that adds a network by hand.
     AddNetwork,
+    /// Forget the network kept at this place in the list of those gone into
+    /// before: it stops being joined by itself, and its password goes.
+    ForgetSaved(usize),
     /// Type into this field of the page that adds a network.
     TypeInto(Field),
     /// Open the protections a network added by hand can have.
@@ -567,10 +570,16 @@ pub enum Effect {
     ReadUpdate,
     /// Turn the WLAN on or off; how it stands comes back with
     /// [`App::set_wlan`].
-    Wlan(bool),
+Wlan(bool),
+    /// Join a network gone into before by itself once it is in range; the
+    /// setting comes back with [`App::set_wlan`].
+    WlanAuto(bool),
     ScanWlan,
-    JoinWlan { ssid: Vec<u8>, name: String, security: Security, password: Secret },
+JoinWlan { ssid: Vec<u8>, name: String, security: Security, password: Secret },
     LeaveWlan,
+    /// Forget the network kept from before with these bytes; what is left
+    /// comes back with [`App::set_wlan`].
+    ForgetWlan(Vec<u8>),
     /// Ask the update server for the newest system, telling what it
     /// answered with [`App::update_checked`].
     CheckUpdate,
@@ -1303,10 +1312,14 @@ impl App {
                 || self.turn.is_some()
                 || self.row_press.is_some_and(|p| p.changing(now) || p.gone(now))
                 || self.glowing());
-        // The content going dark or coming up, and the charging screen's
-        // tide, move a frame at a time while the panel is lit.
+// The content going dark or coming up, and the charging screen's
+        // tide, move a frame at a time while the panel is lit. The charging
+        // screen's own coming and going is carried on whether or not the
+        // panel is read as lit: a fade held half done would leave the screen
+        // over the page at that strength, with nothing left to finish it.
         let lit = self.panel(now).is_some();
-        if moving || (lit && (self.curtain.moving(now) || self.charging.is_some())) {
+        let charge_moving = self.charging.as_ref().is_some_and(|c| c.shown.moving(now));
+        if moving || charge_moving || (lit && (self.curtain.moving(now) || self.charging.is_some())) {
             return Some(0);
         }
         let darkens = self.row_press.map(|p| p.rise).filter(|&rise| rise > now);

@@ -44,9 +44,19 @@ impl App {
             Action::Toggle(Switch::Wlan) => {
                 let w = self.state.wlan.as_mut().expect("the WLAN switch shows on a phone whose WLAN is brought up");
                 let on = matches!(w.power, Power::Off | Power::Failed(_));
-                *w = Wlan { power: if on { Power::Starting } else { Power::Off }, ..Wlan::default() };
+                let auto = w.auto;
+                *w = Wlan { power: if on { Power::Starting } else { Power::Off }, auto, ..Wlan::default() };
                 self.refresh();
                 return vec![Effect::Wlan(on)];
+            }
+            // The automatic joining moves at once too; the runtime keeps it,
+            // and tells it back with the WLAN.
+            Action::Toggle(Switch::WlanAuto) => {
+                let w = self.state.wlan.as_mut().expect("the automatic joining shows on a phone whose WLAN is brought up");
+                w.auto = !w.auto;
+                let on = w.auto;
+                self.refresh();
+                return vec![Effect::WlanAuto(on)];
             }
             Action::Toggle(switch) => {
                 let on = match switch {
@@ -58,6 +68,7 @@ impl App {
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::Wlan => unreachable!("the WLAN switch is turned above"),
+                    Switch::WlanAuto => unreachable!("the automatic joining is turned above"),
                 };
                 *on = !*on;
                 let now_on = *on;
@@ -443,6 +454,20 @@ impl App {
                 return fx;
             }
             Action::Rescan => return vec![Effect::ScanWlan],
+            // A network gone into before is forgotten: what is kept of it
+            // goes, and the page lists what is left.
+            Action::ForgetSaved(i) => {
+                let kept = self
+                    .state
+                    .wlan
+                    .as_ref()
+                    .and_then(|w| w.saved.get(i))
+                    .cloned()
+                    .expect("a network kept is forgotten where the page lists it");
+                let name = kept.name.as_str();
+                self.say(&tr!(l, "已删除\"{name}\"", "已刪除「{name}」", "“{name}” was deleted"), now);
+                return vec![Effect::ForgetWlan(kept.ssid)];
+            }
             Action::AddNetwork => {
                 self.state.adding = Some(Adding { name: String::new(), security: Security::Open, field: Field::Name, choosing: false });
                 self.state.password.clear();

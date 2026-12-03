@@ -27,6 +27,8 @@ pub enum Switch {
     /// over.
     KeepRecovery,
     Wlan,
+    /// Join a network gone into before by itself once it is in range.
+    WlanAuto,
     /// Show the password typed rather than a dot for each character.
     ShowPassword,
 }

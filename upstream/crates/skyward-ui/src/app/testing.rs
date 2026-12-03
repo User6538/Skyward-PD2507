@@ -277,6 +277,8 @@ pub(super) fn joined(name: &str, stage: Joining) -> Wlan {
     let n = network(name, -34, Security::Psk);
     Wlan {
         power: Power::On,
+        auto: false,
+        saved: Vec::new(),
         networks: vec![n.clone()],
         joined: Some(skyward_net::wlan::Joined { ssid: n.ssid, name: n.name, security: n.security, stage }),
     }
