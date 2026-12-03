@@ -364,4 +364,39 @@ mod tests {
         assert_eq!(toast(&app), Some("已删除\"Skyward\""), "the page says which went");
         assert_eq!(tap(&mut app, &f, &i, Action::ForgetSaved(1)), vec![Effect::ForgetWlan(b"Cafe".to_vec())]);
     }
+
+    #[test]
+    fn a_network_gone_into_before_is_joined_with_the_password_kept() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let kept = skyward_net::saved::SavedNetwork::joined(b"Skyward".to_vec(), "Skyward".into(), Security::Psk, "secret12");
+        app.state.wlan = Some(Wlan {
+            power: Power::On,
+            auto: true,
+            saved: vec![kept],
+            networks: vec![network("Skyward", -34, Security::Psk)],
+            joined: None,
+        });
+        app.act(Action::Open(Screen::Wlan), 0);
+        let join = Effect::JoinWlan { ssid: b"Skyward".to_vec(), name: "Skyward".into(), security: Security::Psk, password: Secret("secret12".into()) };
+        assert_eq!(tap(&mut app, &f, &i, Action::JoinNetwork(0)), vec![join], "the password kept is used, without asking");
+        assert_ne!(app.screen(), Screen::WlanPassword, "nothing is typed again");
+    }
+
+    #[test]
+    fn a_network_never_gone_into_asks_for_its_password() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let kept = skyward_net::saved::SavedNetwork::joined(b"Cafe".to_vec(), "Cafe".into(), Security::Open, "");
+        app.state.wlan = Some(Wlan {
+            power: Power::On,
+            auto: true,
+            saved: vec![kept],
+            networks: vec![network("Skyward", -34, Security::Psk)],
+            joined: None,
+        });
+        app.act(Action::Open(Screen::Wlan), 0);
+        assert!(tap(&mut app, &f, &i, Action::JoinNetwork(0)).is_empty(), "nothing is joined before a password");
+        assert_eq!(app.screen(), Screen::WlanPassword, "the page asks for one");
+    }
 }

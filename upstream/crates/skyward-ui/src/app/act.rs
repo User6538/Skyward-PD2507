@@ -411,7 +411,23 @@ impl App {
                     Security::Enterprise => {
                         self.say(l.pick(["暂不支持需要账号登录的网络", "尚不支援需要帳號登入的網路", "Networks that need an account sign-in aren't supported"]), now)
                     }
-                    s if s.password() => self.ask_password(network),
+                    // A network gone into before is joined with the password
+                    // kept for it, without being asked again; one never gone
+                    // into, or one kept without a password, asks for one.
+                    s if s.password() => {
+                        let kept = w.saved.iter().find(|k| k.ssid == network.ssid && !k.password.is_empty());
+                        match kept.map(|k| k.password.clone()) {
+                            Some(password) => {
+                                return vec![Effect::JoinWlan {
+                                    ssid: network.ssid,
+                                    name: network.name,
+                                    security: network.security,
+                                    password: Secret(password),
+                                }]
+                            }
+                            None => self.ask_password(network),
+                        }
+                    }
                     _ => {
                         return vec![Effect::JoinWlan {
                             ssid: network.ssid,
